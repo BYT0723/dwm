@@ -1,0 +1,31 @@
+# Spec index
+
+Decision records for the features this fork adds on top of suckless dwm. Each
+file states the problem, the chosen design and the verification plan at the
+time it was written; they are history, not a second manual. When code and a
+spec disagree, `config.h`, `README.md` and `docs/PERF.md` are the live
+description — add a status note here instead of silently rewriting the record.
+
+`tests/check-doc-drift.sh` (part of `make test`) fails when a `SPEC-*.md` file
+is missing from this index.
+
+| Spec | Status | Summary |
+|---|---|---|
+| [SPEC-borderrule.md](SPEC-borderrule.md) | implemented | Per-rule border width (`Rule.bw`), kept across `arrangemon` via `Client.basebw`; transient windows follow their parent. |
+| [SPEC-ewmh-batch.md](SPEC-ewmh-batch.md) | implemented | `_NET_CLOSE_WINDOW`, `_NET_MOVERESIZE_WINDOW`, `_NET_FRAME_EXTENTS`, `_NET_WM_STATE_DEMANDS_ATTENTION` and pre-map frame-extent answers. |
+| [SPEC-ewmh-resize-8dir.md](SPEC-ewmh-resize-8dir.md) | implemented | `_NET_WM_MOVERESIZE` honours all eight directions with themed resize cursors. |
+| [SPEC-focusmaster-maximize.md](SPEC-focusmaster-maximize.md) | implemented | Per-tag `focusmaster` (`Mod+z`) and `maximize` (`Mod+f`) state machines. |
+| [SPEC-hidden-snapshot.md](SPEC-hidden-snapshot.md) | implemented | Hiding a window captures its last visible contents for the hidden-client hover tooltip; capture is gated on `hover_previews`. |
+| [SPEC-hide-hollow.md](SPEC-hide-hollow.md) | implemented | `TabModeIcons` draws a hollow dot under hidden clients (solid = selected). |
+| [SPEC-hide-vacant-tags.md](SPEC-hide-vacant-tags.md) | implemented | `policy_hide_vacant_tags`; the fork now defaults it to `1`, the spec describes the original `0` behaviour. |
+| [SPEC-mfact-cfact-presets.md](SPEC-mfact-cfact-presets.md) | implemented | niri-style preset cycling for `mfact` (`Mod+r`) and `cfact` (`Mod+Shift+r`). |
+| [SPEC-net-stacked.md](SPEC-net-stacked.md) | implemented | Network RX/TX pill stacked into two small rows (`stacked_fontsize`). |
+| [SPEC-preview-option.md](SPEC-preview-option.md) | implemented | Previews are one off-by-default switch; the knob was later renamed `hover_previews`. |
+| [SPEC-rofi-windows-by-tag.md](SPEC-rofi-windows-by-tag.md) | superseded | rofi window list grouped by tag; the `Mod+w` binding and its scripts were removed, kept as history. |
+| [SPEC-show-desktop-hold.md](SPEC-show-desktop-hold.md) | implemented | Hold `Mod+Shift+d` to hide every visible client and restore on release; shared with the tags-pill peek. |
+| [SPEC-systray-merge.md](SPEC-systray-merge.md) | implemented | Merges the systray into the bar window in `BarModeFlat` (24-bit child, real X border). |
+| [SPEC-tags-pill-dots.md](SPEC-tags-pill-dots.md) | implemented | Compact tags pill: selected tag on the left, status dots on the right. |
+| [SPEC-tags-pill-empty-dot.md](SPEC-tags-pill-empty-dot.md) | implemented | Empty tags use a tiny solid dot (`tag_empty_dot_radius`) instead of a hollow ring. |
+| [SPEC-tags-pill-showdesktop.md](SPEC-tags-pill-showdesktop.md) | implemented | Press-hold the tags-pill left segment to peek at the desktop. |
+| [SPEC-titlebar-config.md](SPEC-titlebar-config.md) | implemented | Titlebar icon/alignment/text/buttons; the knobs were later normalized to `title_show_icon`, `title_text`, `title_align`, `title_btns`. |
+| [SPEC-windowhook.md](SPEC-windowhook.md) | implemented | `windowhook_cmd` runs a shell hook on window open/close with window metadata in the environment. |
