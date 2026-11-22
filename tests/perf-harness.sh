@@ -13,6 +13,8 @@
 #   tags      Mod+1..5 cycling: view -> arrange -> drawbar
 #   focus     Mod+j cycling: focus -> drawbar + drawtitles
 #   switcher  open/close the overlay: switchercollect -> switcherdraw
+#   showdesktop  press/release the hold: hide (and snapshot) every visible
+#                client, then restore
 #   mixed     status + tag + focus events in one loop
 #
 # env:
@@ -122,6 +124,15 @@ run_work() {
       sleep 0.05
       xdotool key --clearmodifiers Escape
       sleep 0.05
+      i=$((i + 1))
+    done
+    ;;
+  showdesktop)
+    while [ "$i" -lt "$ITER" ]; do
+      # xdotool key sends press+release, so the hold hides at press and
+      # restores at release; every pass runs hidewin() on each client
+      xdotool key --clearmodifiers super+shift+d
+      sleep 0.03
       i=$((i + 1))
     done
     ;;

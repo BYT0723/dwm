@@ -3436,6 +3436,13 @@ static void takesnapshot(Client *c) {
 
   if (!c || !c->mon)
     return;
+  /* the hidden-client tooltip is the only consumer, and hovershow() bails
+     without hover_previews; keep the staging copy, the scaled pixmap and its
+     XSync off the hide path when previews are disabled (the default). This
+     runs per client on every showdesktop press, so the cost scales with the
+     number and area of visible windows. */
+  if (!hover_previews)
+    return;
   /* only a currently viewable frame holds readable contents */
   if (!XGetWindowAttributes(dpy, c->frame, &fwa) ||
       fwa.map_state != IsViewable)

@@ -133,6 +133,22 @@ else
   err "showdesktop/peekdesktop must share desktopevent"
 fi
 
+# 10. hiding must not pay for a tooltip snapshot when previews are off:
+#     hidewin() runs per visible client on every hold press, and the capture
+#     is a full-window staging copy + scaled pixmap + XSync per client
+snap=$(awk '/^static void takesnapshot/,/^}/' dwm.c)
+if printf '%s' "$snap" | grep -q "if (!hover_previews)"; then
+  info "takesnapshot bails out when hover_previews is off"
+else
+  err "takesnapshot must return early when hover_previews is 0"
+fi
+hidebody=$(awk '/^void hidewin/,/^}/' dwm.c)
+if printf '%s' "$hidebody" | grep -q "takesnapshot(c)"; then
+  info "hidewin still snapshots for the enabled case"
+else
+  err "hidewin must keep calling takesnapshot(c) for hover_previews = 1"
+fi
+
 if [ "$fail" -ne 0 ]; then
   info "see docs/specs/SPEC-show-desktop-hold.md"
   exit 1
