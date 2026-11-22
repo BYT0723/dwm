@@ -45,6 +45,7 @@ smoke: dwm
 	./tests/systray-guards-check.sh
 	./tests/bar-slot-budget-check.sh
 	./tests/hot-restart-check.sh
+	./tests/ewmh-state-check.sh
 
 clean:
 	rm -f dwm ${OBJ} status-ids.h contrib/status-ids.sh dwm-${VERSION}.tar.gz tests/barparse_test

@@ -13,6 +13,7 @@ is missing from this index.
 |---|---|---|
 | [SPEC-borderrule.md](SPEC-borderrule.md) | implemented | Per-rule border width (`Rule.bw`), kept across `arrangemon` via `Client.basebw`; transient windows follow their parent. |
 | [SPEC-ewmh-batch.md](SPEC-ewmh-batch.md) | implemented | `_NET_CLOSE_WINDOW`, `_NET_MOVERESIZE_WINDOW`, `_NET_FRAME_EXTENTS`, `_NET_WM_STATE_DEMANDS_ATTENTION` and pre-map frame-extent answers. |
+| [SPEC-ewmh-state.md](SPEC-ewmh-state.md) | implemented | Explicit `_NET_SUPPORTED` list, `_NET_WM_STATE_HIDDEN` through one state helper, and `_NET_SHOWING_DESKTOP`. |
 | [SPEC-ewmh-resize-8dir.md](SPEC-ewmh-resize-8dir.md) | implemented | `_NET_WM_MOVERESIZE` honours all eight directions with themed resize cursors. |
 | [SPEC-focusmaster-maximize.md](SPEC-focusmaster-maximize.md) | implemented | Per-tag `focusmaster` (`Mod+z`) and `maximize` (`Mod+f`) state machines. |
 | [SPEC-hidden-snapshot.md](SPEC-hidden-snapshot.md) | implemented | Hiding a window captures its last visible contents for the hidden-client hover tooltip; capture is gated on `hover_previews`. |

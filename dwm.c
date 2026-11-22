@@ -125,6 +125,7 @@ enum {
   NetWMMaximizedVert,
   NetWMMaximizedHorz,
   NetWMStateDemandsAttention,
+  NetWMStateHidden,
   NetActiveWindow,
   NetWMMoveResize,
   NetCloseWindow,
@@ -145,6 +146,7 @@ enum {
   NetCurrentDesktop,
   NetDesktopNames,
   NetWMDesktop,
+  NetShowingDesktop,
   NetLast
 };
 /* EWMH atoms */
@@ -417,6 +419,7 @@ static void freeicon(Client *c);
 static void fullscreen(const Arg *arg, unsigned int event);
 static Atom getatomprop(Client *c, Atom prop);
 static int getatomlist(Client *c, Atom prop, Atom *out, int max);
+static void setwmstate(Client *c, Atom state, int on);
 static int hasatomprop(Client *c, Atom prop, Atom val);
 static Picture geticonprop(Window w, unsigned int *icw, unsigned int *ich,
                            unsigned int alpha, int target);
@@ -3954,6 +3957,35 @@ int hasatomprop(Client *c, Atom prop, Atom val) {
   return 0;
 }
 
+/* add or remove one _NET_WM_STATE atom, keeping every other entry: a client
+   may be fullscreen and hidden at the same time, so a set of one state must
+   never overwrite the list. No X request when the flag already matches. */
+void setwmstate(Client *c, Atom state, int on) {
+  Atom list[64], keep[64];
+  int i, n, m = 0, had = 0;
+
+  if (!c)
+    return;
+  n = getatomlist(c, netatom[NetWMState], list, LENGTH(list));
+  for (i = 0; i < n; i++) {
+    if (list[i] == state) {
+      had = 1;
+      continue;
+    }
+    if (m < (int)LENGTH(keep))
+      keep[m++] = list[i];
+  }
+  if (had == !!on)
+    return;
+  if (on && m < (int)LENGTH(keep))
+    keep[m++] = state;
+  if (m)
+    XChangeProperty(dpy, c->win, netatom[NetWMState], XA_ATOM, 32,
+                    PropModeReplace, (unsigned char *)keep, m);
+  else
+    XDeleteProperty(dpy, c->win, netatom[NetWMState]);
+}
+
 static uint32_t prealpha(uint32_t p, uint32_t custom_alpha) {
   // min(pixel alpha, custom alpha)
   uint8_t a = MIN(p >> 24u, custom_alpha);
@@ -4182,6 +4214,7 @@ void hidewin(Client *c) {
   XUnmapWindow(dpy, c->frame);
   c->hidden = 1;
   setclientstate(c, IconicState);
+  setwmstate(c, netatom[NetWMStateHidden], 1);
   // refresh tab icon after IconicState; alpha follows client state
   updateicon(c);
 }
@@ -4255,6 +4288,11 @@ static int desktophide(void) {
     }
   focus(NULL);
   arrange(selmon);
+  {
+    unsigned long showing = 1;
+
+    setstateprop(root, netatom[NetShowingDesktop], &showing, 1);
+  }
   return 1;
 }
 
@@ -4262,8 +4300,10 @@ static int desktophide(void) {
 static void desktoprestore(void) {
   Client *c, *save, *pend;
   int restored = 0;
+  unsigned long showing = 0;
 
   indesktophold = 0;
+  setstateprop(root, netatom[NetShowingDesktop], &showing, 1);
   pend = desktop_pending;
   desktop_pending = NULL;
   for (c = selmon->clients; c; c = c->next) {
@@ -4277,6 +4317,7 @@ static void desktoprestore(void) {
     XMapWindow(dpy, c->win);
     c->hidden = 0;
     setclientstate(c, NormalState);
+    setwmstate(c, netatom[NetWMStateHidden], 0);
     updateicon(c);
     restored = 1;
   }
@@ -5038,7 +5079,9 @@ void manage(Window w, XWindowAttributes *wa, int mapped) {
   attachstack(c);
   updatewmdesktop(c);
   updateclientlist();
-  if (!HIDDEN(c))
+  if (HIDDEN(c))
+    setwmstate(c, netatom[NetWMStateHidden], 1);
+  else
     setclientstate(c, NormalState);
   if (c->mon == selmon)
     unfocus(selmon->sel, 0);
@@ -5789,9 +5832,7 @@ void fullscreen(const Arg *arg, unsigned int event) {
 
 void setfullscreen(Client *c, int fullscreen) {
   if (fullscreen && !c->isfullscreen) {
-    XChangeProperty(dpy, c->win, netatom[NetWMState], XA_ATOM, 32,
-                    PropModeReplace, (unsigned char *)&netatom[NetWMFullscreen],
-                    1);
+    setwmstate(c, netatom[NetWMFullscreen], 1);
     c->isfullscreen = 1;
     c->oldstate = c->isfloating;
     c->oldbw = c->bw;
@@ -5801,8 +5842,7 @@ void setfullscreen(Client *c, int fullscreen) {
     setframeextents(c);
     XRaiseWindow(dpy, c->frame);
   } else if (!fullscreen && c->isfullscreen) {
-    XChangeProperty(dpy, c->win, netatom[NetWMState], XA_ATOM, 32,
-                    PropModeReplace, (unsigned char *)0, 0);
+    setwmstate(c, netatom[NetWMFullscreen], 0);
     c->isfullscreen = 0;
     c->isfloating = c->oldstate;
     c->bw = c->oldbw;
@@ -5988,6 +6028,8 @@ void setup(void) {
       XInternAtom(dpy, "_NET_WM_STATE_MAXIMIZED_HORZ", False);
   netatom[NetWMStateDemandsAttention] =
       XInternAtom(dpy, "_NET_WM_STATE_DEMANDS_ATTENTION", False);
+  netatom[NetWMStateHidden] =
+      XInternAtom(dpy, "_NET_WM_STATE_HIDDEN", False);
   netatom[NetWMWindowType] = XInternAtom(dpy, "_NET_WM_WINDOW_TYPE", False);
   netatom[NetWMWindowTypeDock] =
       XInternAtom(dpy, "_NET_WM_WINDOW_TYPE_DOCK", False);
@@ -6012,6 +6054,8 @@ void setup(void) {
       XInternAtom(dpy, "_NET_CURRENT_DESKTOP", False);
   netatom[NetDesktopNames] = XInternAtom(dpy, "_NET_DESKTOP_NAMES", False);
   netatom[NetWMDesktop] = XInternAtom(dpy, "_NET_WM_DESKTOP", False);
+  netatom[NetShowingDesktop] =
+      XInternAtom(dpy, "_NET_SHOWING_DESKTOP", False);
   xatom[Manager] = XInternAtom(dpy, "MANAGER", False);
   xatom[Xembed] = XInternAtom(dpy, "_XEMBED", False);
   xatom[XembedInfo] = XInternAtom(dpy, "_XEMBED_INFO", False);
@@ -6053,10 +6097,52 @@ void setup(void) {
                   PropModeReplace, (unsigned char *)"dwm", 3);
   XChangeProperty(dpy, root, netatom[NetWMCheck], XA_WINDOW, 32,
                   PropModeReplace, (unsigned char *)&wmcheckwin, 1);
-  /* EWMH support per view */
-  XChangeProperty(dpy, root, netatom[NetSupported], XA_ATOM, 32,
-                  PropModeReplace, (unsigned char *)netatom, NetLast);
+  /* EWMH support per view: an explicit list of the properties and messages
+     this WM actually implements. Publishing the whole internal atom array
+     advertised the private tray atoms and still missed the concrete state
+     atoms panels look for. */
+  {
+    Atom supported[] = {
+      netatom[NetSupported],
+      netatom[NetWMCheck],
+      netatom[NetWMName],
+      netatom[NetWMIcon],
+      netatom[NetWMState],
+      netatom[NetWMFullscreen],
+      netatom[NetWMMaximizedVert],
+      netatom[NetWMMaximizedHorz],
+      netatom[NetWMStateDemandsAttention],
+      netatom[NetWMStateHidden],
+      netatom[NetWMWindowType],
+      netatom[NetWMWindowTypeDock],
+      netatom[NetWMWindowTypeDialog],
+      netatom[NetWMWindowTypeTooltip],
+      netatom[NetWMWindowTypeSplash],
+      netatom[NetWMWindowTypeUtility],
+      netatom[NetWMWindowTypeNotification],
+      netatom[NetWMWindowTypeMenu],
+      netatom[NetClientList],
+      netatom[NetNumberOfDesktops],
+      netatom[NetCurrentDesktop],
+      netatom[NetDesktopNames],
+      netatom[NetWMDesktop],
+      netatom[NetActiveWindow],
+      netatom[NetCloseWindow],
+      netatom[NetWMMoveResize],
+      netatom[NetMoveResizeWindow],
+      netatom[NetRequestFrameExtents],
+      netatom[NetFrameExtents],
+      netatom[NetShowingDesktop],
+    };
+
+    XChangeProperty(dpy, root, netatom[NetSupported], XA_ATOM, 32,
+                    PropModeReplace, (unsigned char *)supported,
+                    (int)LENGTH(supported));
+  }
   XDeleteProperty(dpy, root, netatom[NetClientList]);
+  /* a hold interrupted by a crash or hot restart must not leave the desktop
+     marked as showing */
+  XDeleteProperty(dpy, root, netatom[NetShowingDesktop]);
   updatenumberofdesktops();
   updatedesktopnames();
   updatecurrentdesktop();
@@ -6728,6 +6814,7 @@ void unmapnotify(XEvent *e) {
          an unmapped window that never displays */
       setclientstate(c, WithdrawnState);
       c->hidden = 1;
+      setwmstate(c, netatom[NetWMStateHidden], 1);
       updateicon(c);
       if (c == selmon->sel)
         focus(NULL);
@@ -7479,6 +7566,7 @@ void showwin(Client *c) {
   XMapWindow(dpy, c->win);
   c->hidden = 0;
   setclientstate(c, NormalState);
+  setwmstate(c, netatom[NetWMStateHidden], 0);
   updateicon(c);
   arrange(c->mon);
   drawtitle(c);
@@ -7537,20 +7625,7 @@ void syncattention(Client *c) {
    The WM owns clearing it once the window got attention (EWMH 5.7), so a
    focused client does not re-light its tag on the next state change. */
 void clearattention(Client *c) {
-  Atom list[64], keep[64];
-  int i, n, m = 0;
-
-  n = getatomlist(c, netatom[NetWMState], list, LENGTH(list));
-  for (i = 0; i < n; i++)
-    if (list[i] != netatom[NetWMStateDemandsAttention])
-      keep[m++] = list[i];
-  if (m == n)
-    return; /* flag absent, nothing to do */
-  if (m)
-    XChangeProperty(dpy, c->win, netatom[NetWMState], XA_ATOM, 32,
-                    PropModeReplace, (unsigned char *)keep, m);
-  else
-    XDeleteProperty(dpy, c->win, netatom[NetWMState]);
+  setwmstate(c, netatom[NetWMStateDemandsAttention], 0);
 }
 
 void updatewindowtype(Client *c) {
