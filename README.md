@@ -22,6 +22,18 @@ three-zone bar, tab pills, per-client titlebars, vanitygaps layouts, and a
   (one pill per client), toggled at runtime with `Mod+Shift+b`. Sizing via
   `TabFit / TabFill / TabFixed`.
 - **Titlebar**: optional per-client titlebar with icon, alignment and button labels.
+- **Window switcher**: `Mod+grave` opens an Alt-Tab style overlay (`SwitcherList` or
+  `SwitcherStrip` thumbnail cards), collects windows from every monitor and tag,
+  cycles while the modifier is held and commits on release.
+- **Hide / show desktop**: `Mod+Shift+h` hides a client, `Mod+s` shows it again;
+  `Mod+Shift+d` (or holding the tags-pill left segment) peeks at the desktop and
+  restores on release.
+- **EWMH**: `_NET_CLOSE_WINDOW`, `_NET_WM_MOVERESIZE` (8-direction resize with
+  themed cursors), `_NET_MOVERESIZE_WINDOW`, `_NET_FRAME_EXTENTS`,
+  `_NET_WM_STATE_DEMANDS_ATTENTION` → urgency, `_NET_ACTIVE_WINDOW` and the
+  desktop hints used by tag-grouped window lists.
+- **Hot restart**: `Mod+Ctrl+q` re-execs dwm and preserves per-client tags,
+  monitor, floating/fullscreen state, stacking order and focus.
 - **Layouts**: vanitygaps set (`tile`, `spiral`, `dwindle`, `deck`, `bstack`,
   `grid`, `nrowgrid`, …) plus `mfact`/`cfact` presets, gaps control, `focusmaster`,
   `maximize`/`fullscreen`, hide/show window set.
@@ -29,7 +41,8 @@ three-zone bar, tab pills, per-client titlebars, vanitygaps layouts, and a
 - **Status protocol**: `status-ids.def` is the single source of truth. `make`
   derives `status-ids.h` (C enum) and `contrib/status-ids.sh` (shell ids);
   `make test` fails on any drift.
-- **Performance**: instrumented bar hot paths, see `PERF.md` (notes ledger in `docs/PERF.md`).
+- **Performance**: instrumented bar hot paths; the measured ledger (kept and
+  reverted ideas, plus the harness) is `docs/PERF.md`.
 
 ## Quick Start
 
@@ -82,7 +95,7 @@ Runtime (full list + consumer script per package: `install.sh` Phases 2–7):
 | `make` / `make clean && make`                 | Build `dwm` (must stay warning-free)                                           |
 | `sudo make install`                           | Install binary + man page (`PREFIX=/usr/local`, see `config.mk`)               |
 | `make install-ids [STATUS_IDS_DIR=...]`       | Ship generated `contrib/status-ids.sh` to `~/.dwm` (only when changed)         |
-| `make test`                                   | Unit tests: `barparse` geometry/parsing + status-ids drift check (no X needed) |
+| `make test`                                   | X-free checks: `barparse` geometry/parsing, status-ids + key/doc drift, hold/switcher guards |
 | `make smoke`                                  | E2E bar test on a private Xvfb display (screenshot, click scan, pill graphics) |
 | `make clean` / `make dist` / `make uninstall` | Clean artifacts / build tarball / uninstall                                    |
 | `./install.sh [--all] [--cn] [--dry-run]`     | Full Arch environment bootstrap (see Quick Start)                              |
@@ -115,10 +128,20 @@ All user configuration lives in `config.h`, grouped by area and named
   both consumers; `make install-ids` ships the shell side; restart the status
   daemon afterwards.
 
-Key bindings worth knowing: `Mod+t` terminal, `Mod+d` launcher,
-`Mod+w` windows, `Mod+j/k` focus, `Mod+Shift+h`/`Mod+s` hide/show, `Mod+b` bar,
-`Mod+Shift+b` tab mode, `Mod+r` / `Mod+Shift+r` mfact/cfact presets,
-`Mod+q` kill client, `Mod+Ctrl+q` hot restart. Full list in `config.h`.
+Key bindings worth knowing:
+
+- `Mod+t` terminal, `Mod+n` floating terminal, `Mod+e` file manager
+- `Mod+d` launcher, `Mod+grave` window switcher
+- `Mod+j` / `Mod+k` focus, `Mod+Shift+j` / `Mod+Shift+k` hidden-window focus
+- `Mod+Shift+h` hide, `Mod+s` show, `Mod+Shift+s` show all, `Mod+Shift+d` show desktop (hold)
+- `Mod+b` bar, `Mod+Shift+b` tab mode, `Mod+Shift+t` titlebar
+- `Mod+r` / `Mod+Shift+r` mfact/cfact presets, `Mod+Shift+l` layout menu
+- `Mod+z` focusmaster, `Mod+f` maximize, `Mod+Shift+f` fullscreen
+- `Mod+q` kill client, `Mod+Ctrl+q` hot restart, `Mod+Ctrl+Shift+q` kill dwm
+- `Mod+1..9` view tag, `Mod+Shift+1..9` toggle view, `Mod+Ctrl+1..9` tag client,
+  `Mod+Ctrl+Shift+1..9` toggle tag
+
+Full list in `config.h`.
 
 ## Architecture
 
@@ -132,9 +155,10 @@ util.c / util.h→ shared helpers
 config.h       → THE config: bar zones, pills, tabs, tags, rules, keys
 status-ids.def → single source of truth for status block ids (→ status-ids.h + contrib/status-ids.sh)
 contrib/       → generated status-ids.sh (shipped to ~/.dwm)
-tests/         → barparse_test.c, check-status-ids.sh, configure-request-check.sh, dwm-smoke.sh, gen-status-ids.sh
-docs/specs/    → feature specs (bar modules, tab modes, titlebar, presets, …)
-PERF.md        → measured bar hot-path optimizations (glyph cache, color cache, …)
+tests/         → unit + Xvfb checks (barparse_test.c, check-*.sh, dwm-smoke.sh)
+docs/specs/    → feature specs, indexed in docs/specs/README.md
+docs/PERF.md   → measured optimization ledger + harness notes
+.github/       → CI: build, `make test`, `make smoke`
 ```
 
 Design split: the shell status daemon (`~/.dwm`, from the
@@ -150,12 +174,17 @@ character id (`status-ids.def`); clicks report the id back as `$INDEX`.
 
 ## Contributing
 
-1. Read the relevant `docs/specs/SPEC-*.md` before changing bar/tabs/titlebar behavior.
+1. Read the relevant `docs/specs/SPEC-*.md` (index: `docs/specs/README.md`)
+   before changing bar/tabs/titlebar behavior.
 2. `status-ids.def` is append/reserve-only in practice — never renumber a live id
    (`$INDEX` is consumed by `dwm-statuscmd.sh`).
 3. Keep `make` warning-free and `make test` green; add cases to
    `tests/barparse_test.c` for parsing/geometry changes.
-4. Run `make smoke` on a machine with Xvfb before claiming bar visual changes.
+4. Keep the README in sync: `tests/check-doc-drift.sh` (part of `make test`)
+   verifies documented key bindings and `name = value` config knobs against
+   `config.h`, and that every spec is listed in the index.
+5. Run `make smoke` on a machine with Xvfb before claiming bar visual changes.
+   CI runs both suites on every push and pull request.
 
 ## License
 
