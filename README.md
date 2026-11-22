@@ -87,6 +87,9 @@ Runtime (full list + consumer script per package: `install.sh` Phases 2–7):
 
 - `picom`, `xautolock` (+ `xprintidle`), `network-manager-applet`, `fcitx5`, `udiskie`
 - `imlib2` for status bar tab icons (already in the Option B one-liner above)
+- `snixembed` (AUR) if a tray app is SNI-only (`fcitx5`, `blueman`, `easyeffects`,
+  `udiskie`): dwm hosts an XEmbed tray only, so `snixembed` bridges
+  StatusNotifierItem to it. XEmbed apps (`pasystray`, `nm-applet`) need no bridge.
 
 ## Commands
 

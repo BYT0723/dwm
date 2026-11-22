@@ -99,5 +99,39 @@ wait "$PROBEPID" 2>/dev/null || true
 PROBEPID=
 stop_dwm
 
+# dock/kill storm: a tray helper that restarts or crashes repeatedly must not
+# leave stale icons or take the WM down; the final dock still has to work
+start_dwm
+i=0
+while [ "$i" -lt 20 ]; do
+  "$WORK/probe" "$DISP" hold >/dev/null 2>&1 &
+  p=$!
+  sleep 0.05
+  kill -9 "$p" 2>/dev/null || true
+  wait "$p" 2>/dev/null || true
+  i=$((i + 1))
+done
+sleep 0.5
+if ! kill -0 "$DWMPID" 2>/dev/null; then
+  echo "FAIL: dwm exited during a dock/kill storm"
+  tail -5 "$WORK/dwm.log"
+  fail=1
+else
+  echo "PASS: dwm survives 20 dock/kill cycles"
+fi
+"$WORK/probe" "$DISP" hold >/dev/null 2>&1 &
+PROBEPID=$!
+sleep 1
+if [ -z "$(xdotool search --classname Systray 2>/dev/null | head -1)" ]; then
+  echo "FAIL: tray is dead after the dock/kill storm"
+  fail=1
+else
+  echo "PASS: a fresh icon docks after the storm"
+fi
+kill "$PROBEPID" 2>/dev/null || true
+wait "$PROBEPID" 2>/dev/null || true
+PROBEPID=
+stop_dwm
+
 [ "$fail" -eq 0 ] || exit 1
 echo "systray-guards-check: ok"
