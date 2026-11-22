@@ -34,6 +34,7 @@ test: tests/barparse_test
 	./tests/switcher-check.sh
 	./tests/check-tags-pill-peek.sh
 	./tests/check-man-keys.sh
+	./tests/check-doc-drift.sh
 
 # end-to-end bar test on a private Xvfb display; needs Xvfb, xterm, xdotool,
 # xsetroot, xwd and ImageMagick (convert/compare)
