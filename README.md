@@ -126,7 +126,8 @@ All user configuration lives in `config.h`, grouped by area and named
   `statuscmd[]` (`$HOME/.dwm/dwm-statuscmd.sh $INDEX $BUTTON`).
 - **Status ids**: edit only `status-ids.def`, then rebuild. `make` regenerates
   both consumers; `make install-ids` ships the shell side; restart the status
-  daemon afterwards.
+  daemon afterwards. Ids are control bytes in 1–31 and must be unique; the
+  generator rejects out-of-range or duplicate ids.
 
 Key bindings worth knowing:
 

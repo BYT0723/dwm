@@ -12,6 +12,9 @@
 # Format: <Name> <decimal-id>, one per line. Name becomes St<Name> in C
 # and ST_<UPPER> in shell. Id = the control character prefixing the block
 # on the wire; a click reports it back as $INDEX.
+# Ids must be 1..31 (control bytes: 0 ends WM_NAME, 32+ is not an id) and
+# unique across the whole file, Reserved* lines included. tests/gen-status-ids.sh
+# fails on an out-of-range, duplicate or colliding id.
 # Reserved* lines reserve a number without emitting it anywhere.
 Date 1
 Battery 2

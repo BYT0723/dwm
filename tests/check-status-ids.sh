@@ -133,6 +133,37 @@ else
   fi
 fi
 
+# 4. generator guards: a bad def must fail instead of producing a broken
+#    protocol id. 0 never parses (NUL ends WM_NAME), 32+ is not a control
+#    byte, and a duplicate id silently collapses two blocks into one.
+gen_case() { # gen_case NAME DEF_TEXT WANT(reject|accept)
+  name=$1 text=$2 want=$3
+  d=$(mktemp) h=$(mktemp) sh=$(mktemp)
+  printf '%s\n' "$text" >"$d"
+  if DEF="$d" OUT_H="$h" OUT_SH="$sh" ./tests/gen-status-ids.sh >/dev/null 2>&1; then
+    got=accept
+  else
+    got=reject
+  fi
+  rm -f "$d" "$h" "$sh"
+  if [ "$got" = "$want" ]; then
+    info "generator $got: $name"
+  else
+    err "generator $got (want $want): $name"
+  fi
+}
+gen_case "id 0" "Zero 0" reject
+gen_case "id 32" "High 32" reject
+gen_case "duplicate ids" "One 1
+Two 1" reject
+gen_case "duplicate names" "One 1
+One 2" reject
+gen_case "reserved id collision" "One 1
+Reserved1 1" reject
+gen_case "id 1 and 31 are valid" "One 1
+Last 31" accept
+gen_case "reserved only" "Reserved5 5" accept
+
 if [ "$fail" -ne 0 ]; then
   info "edit $DEF, run make, restart the status daemon, then re-run make test"
   exit 1
