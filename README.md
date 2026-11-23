@@ -162,7 +162,6 @@ contrib/       → generated status-ids.sh (shipped to ~/.dwm)
 tests/         → unit + Xvfb checks (barparse_test.c, check-*.sh, dwm-smoke.sh)
 docs/specs/    → feature specs, indexed in docs/specs/README.md
 docs/PERF.md   → measured optimization ledger + harness notes
-.github/       → CI: build, `make test`, `make smoke`
 ```
 
 Design split: the shell status daemon (`~/.dwm`, from the
@@ -188,7 +187,6 @@ character id (`status-ids.def`); clicks report the id back as `$INDEX`.
    verifies documented key bindings and `name = value` config knobs against
    `config.h`, and that every spec is listed in the index.
 5. Run `make smoke` on a machine with Xvfb before claiming bar visual changes.
-   CI runs both suites on every push and pull request.
 
 ## License
 
