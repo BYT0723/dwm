@@ -45,7 +45,10 @@ three-zone bar, tab pills, per-client titlebars, vanitygaps layouts, and a
   `maximize`/`fullscreen`, hide/show window set.
 - **Systray**: with configurable pinning, spacing and icon order; advertises
   `_NET_SYSTEM_TRAY_ICON_SIZE` (`bh - 2 * tray_pad`) so GTK/yad icons match
-  the bar instead of GTK's 16px default.
+  the bar instead of GTK's 16px default. It announces a new tray owner after a
+  short delay rather than immediately, so clients whose icon window is still
+  being recreated during a hot restart finish that teardown first and re-dock
+  instead of staying gone.
 - **Status protocol**: `status-ids.def` is the single source of truth. `make`
   derives `status-ids.h` (C enum) and `contrib/status-ids.sh` (shell ids);
   `make test` fails on any drift.

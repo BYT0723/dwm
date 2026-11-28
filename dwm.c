@@ -726,10 +726,11 @@ static Client *desktop_pending = NULL;
 
 static Systray *systray = NULL;
 
-/* A client that is still tearing down its old icon during a hot restart can
-   miss the MANAGER broadcast announcing the new tray owner, so it is
-   repeated once after a short delay. */
-static uint64_t traytimer = 0; /* monotonic ms deadline for the repeat, 0 = idle */
+/* A client that is still tearing down its old icon during a hot restart caches
+   the new tray owner without docking if MANAGER arrives too early, and then
+   ignores every later broadcast. The announce is therefore delayed until the
+   clients have finished; see traymanagerarm(). */
+static uint64_t traytimer = 0; /* monotonic ms deadline for the announce, 0 = idle */
 static void traymanagerarm(void);
 static void traymanagerfire(void);
 
@@ -7531,11 +7532,15 @@ void systraydock(Window w) {
   updatesystray(3);
 }
 
-#define TRAY_MANAGER_DELAY 800 /* ms before repeating the MANAGER broadcast */
+#define TRAY_MANAGER_DELAY 500 /* ms before announcing the new tray owner */
 
-/* re-broadcast MANAGER once, a moment after taking the selection: a client
-   that is recreating its icon right after a hot restart may have missed the
-   first one */
+/* Announce the new tray owner once, after a short delay. Sending MANAGER at the
+   moment the selection is taken races the icon teardown of a hot restart:
+   GtkStatusIcon (yad --notification) caches the new manager window while its
+   icon widget is unrealized, does not send a dock request, and then ignores all
+   later announcements as "same manager" -- the icon never comes back. One
+   delayed announce lands after the teardown; a client that starts later queries
+   the selection owner itself, so it needs no extra broadcast. */
 static void traymanagerarm(void) {
   traytimer = hovernow() + TRAY_MANAGER_DELAY;
 }
@@ -7576,8 +7581,6 @@ static void updatesystraymerged(int flag) {
     XSetSelectionOwner(dpy, netatom[NetSystemTray], m->barwin, CurrentTime);
     if (XGetSelectionOwner(dpy, netatom[NetSystemTray]) != m->barwin)
       return; /* lost the race; retry on the next call */
-    sendevent(root, xatom[Manager], StructureNotifyMask, CurrentTime,
-              netatom[NetSystemTray], m->barwin, 0, 0);
     traymanagerarm();
     XSync(dpy, False);
     for (i = systray->icons; i; i = i->next) {
@@ -7659,7 +7662,6 @@ void updatesystray(int flag) {
     XMapRaised(dpy, systray->win);
     XSetSelectionOwner(dpy, netatom[NetSystemTray], systray->win, CurrentTime);
     if (XGetSelectionOwner(dpy, netatom[NetSystemTray]) == systray->win) {
-      sendevent(root, xatom[Manager], StructureNotifyMask, CurrentTime, netatom[NetSystemTray], systray->win, 0, 0);
       traymanagerarm();
       XSync(dpy, False);
     } else {
