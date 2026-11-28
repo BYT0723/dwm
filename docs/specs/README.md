@@ -25,6 +25,7 @@ is missing from this index.
 | [SPEC-rofi-windows-by-tag.md](SPEC-rofi-windows-by-tag.md) | superseded | rofi window list grouped by tag; the `Mod+w` binding and its scripts were removed, kept as history. |
 | [SPEC-show-desktop-hold.md](SPEC-show-desktop-hold.md) | implemented | Hold `Mod+Shift+d` to hide every visible client and restore on release; shared with the tags-pill peek. |
 | [SPEC-systray-merge.md](SPEC-systray-merge.md) | implemented | Merges the systray into the bar window in `BarModeFlat` (24-bit child, real X border). |
+| [SPEC-tab-icon-stroke.md](SPEC-tab-icon-stroke.md) | implemented | The current window's tab icon gets a 1px alpha-halo stroke (`tab_icon_stroke`); the selection dot is off by default. |
 | [SPEC-tags-pill-dots.md](SPEC-tags-pill-dots.md) | implemented | Compact tags pill: selected tag on the left, status dots on the right. |
 | [SPEC-tags-pill-empty-dot.md](SPEC-tags-pill-empty-dot.md) | implemented | Empty tags use a tiny solid dot (`tag_empty_dot_radius`) instead of a hollow ring. |
 | [SPEC-tags-pill-showdesktop.md](SPEC-tags-pill-showdesktop.md) | implemented | Press-hold the tags-pill left segment to peek at the desktop. |

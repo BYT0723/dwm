@@ -78,6 +78,8 @@ int drw_text(Drw *drw, int x, int y, unsigned int w, unsigned int h,
              unsigned int lpad, const char *text, int invert, int skip_pad);
 void drw_pic(Drw *drw, int x, int y, unsigned int w, unsigned int h,
              Picture pic);
+void drw_icon_stroke(Drw *drw, int x, int y, unsigned int w, unsigned int h,
+                     Picture mask, int r);
 
 /* Map functions */
 void drw_map(Drw *drw, Window win, int x, int y, unsigned int w,

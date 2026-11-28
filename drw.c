@@ -821,6 +821,44 @@ void drw_pic(Drw *drw, int x, int y, unsigned int w, unsigned int h,
                    y, w, h);
 }
 
+/* Solid source for icon strokes: one cached picture, refilled on colour change.
+ * A solid fill repeats over any rectangle, so the source coordinates are
+ * unused. */
+static Picture stroke_source(Drw *drw, unsigned long p) {
+  static Picture pic;
+  static unsigned long cached;
+
+  p = (p & 0x00ffffffU) | 0xff000000U; /* outlines never fade with the scheme */
+  if (!pic || cached != p) {
+    XRenderColor rc = drw_xrender_color(p);
+    if (pic)
+      XRenderFreePicture(drw->dpy, pic);
+    pic = XRenderCreateSolidFill(drw->dpy, &rc);
+    cached = p;
+  }
+  return pic;
+}
+
+/* Outline a picture's alpha with a solid halo of radius r in the scheme's
+ * foreground: stamp the fill through the picture's own alpha at every offset of
+ * the r-square, then the caller draws the picture on top. The mask keeps the
+ * picture's transform and filter, so the halo lines up with drw_pic() pixel for
+ * pixel. */
+void drw_icon_stroke(Drw *drw, int x, int y, unsigned int w, unsigned int h,
+                     Picture mask, int r) {
+  Picture src;
+  int dx, dy;
+
+  if (!drw || !drw->scheme || !mask || r <= 0)
+    return;
+  src = stroke_source(drw, drw->scheme[ColFg].pixel);
+  for (dy = -r; dy <= r; dy++)
+    for (dx = -r; dx <= r; dx++)
+      if (dx || dy)
+        XRenderComposite(drw->dpy, PictOpOver, src, mask, drw->picture, 0, 0,
+                         0, 0, x + dx, y + dy, w, h);
+}
+
 void drw_map(Drw *drw, Window win, int x, int y, unsigned int w,
              unsigned int h) {
   if (!drw)

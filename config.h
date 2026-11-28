@@ -324,10 +324,17 @@ static TabMode tab_mode = TabModeIcons;
 typedef enum { TabFit, TabFill, TabFixed } TabSize;
 static const TabSize tab_size = TabFit;
 
-/* TabModeIcons selection mark: a filled circle in SchemeTabIcons foreground,
- * centred under the selected client's icon. This is the radius in px; 0 turns
- * it off. 5..10 reads well and the tab icons shrink to leave room for it. */
-static const unsigned int tab_sel_dot = 2;
+/* TabModeIcons mark under an icon: radius in px, 0 turns it off. A hidden
+ * client gets a hollow circle; the selected client gets a filled one only
+ * while tab_icon_stroke is 0 (or the client has no icon to outline), so the
+ * stroke takes over by default. The tab icons shrink to leave room for it. */
+static const unsigned int tab_dot = 2;
+
+/* TabModeIcons/TabModeIconTitle: outline the current window's tab icon in the
+ * tab scheme's foreground. This is the halo width in px (1..2); 0 turns it off
+ * and brings back the filled selection dot. The halo follows the icon's own
+ * alpha, so it hugs the artwork instead of boxing the cell. */
+static const unsigned int tab_icon_stroke = 1;
 
 static const char tab_icon_path[] = "$HOME/.dwm/tab-fallback.png";  /* last resort when every client and desktop source misses; missing file = no icon */
 

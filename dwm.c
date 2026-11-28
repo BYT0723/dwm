@@ -2762,13 +2762,20 @@ static int tablayout(Monitor *m, int avail, TabCell *cells, int max,
  * (both end up going through prealpha()). A missing file simply means
  * "no icon", never an error.
  *
- * TabModeIcons shrinks the tab icon to leave room under it for the selection
- * dot, so a client carries a second picture at that size (c->tabicon). */
+ * TabModeIcons shrinks the tab icon to leave room under it for the dot zone,
+ * so a client carries a second picture at that size (c->tabicon). */
+
+/* radius of the mark drawn under a TabModeIcons icon: the filled selection
+   dot or the hidden hollow dot. tabiconsize() and tabdraw() must agree on it,
+   so both go through here; 0 outside TabModeIcons (no dot zone). */
+static int tabmarkr(void) {
+  return tab_mode == TabModeIcons ? (int)tab_dot : 0;
+}
 
 /* icon size the tab row uses; TabModeIcons reserves the dot's room, sharing
    the same arithmetic bar_tabdotroom() the painter uses */
 static int tabiconsize(void) {
-  return bar_tabiconsize(ICONSIZE, tab_mode == TabModeIcons ? (int)tab_sel_dot : 0);
+  return bar_tabiconsize(ICONSIZE, tabmarkr());
 }
 
 /* icon size the titlebar uses: strips at least 4px taller than ICONSIZE reuse
@@ -3039,6 +3046,9 @@ static void tabpaint(Monitor *m, int x, int w, Client *c) {
         contentw - minpad >= (int)(iw + ICONSPACING)) {
       cx = MAX(minpad, (contentw - tw - (int)(iw + ICONSPACING)) / 2);
       drw_text(drw, cxx, 0, contentw, bh, cx + iw + ICONSPACING, text, 0, 0);
+      if (scm == SchemeSel && tab_icon_stroke)
+        drw_icon_stroke(drw, cxx + cx, (bh - (int)ih) / 2, iw, ih, ic,
+                        (int)tab_icon_stroke);
       drw_pic(drw, cxx + cx, (bh - (int)ih) / 2, iw, ih, ic);
     } else {
       cx = MAX(minpad, (contentw - tw) / 2);
@@ -3076,10 +3086,10 @@ static void tabdraw(Monitor *m, int x0, const TabCell *cells, int ncells) {
     return;
   }
 
-  /* one pill shared by every icon, painted in SchemeTabIcons: the icons'
-     own tint and the dot under the selected one carry the per-client state.
-     Edge pads are lpad like the text pills; the border is drawn for square
-     pills too, only the rounded caps are gated on pillr. */
+  /* one pill shared by every icon, painted in SchemeTabIcons: the icon stroke
+     (or the fallback selection dot) and the hidden hollow dot carry the
+     per-client state. Edge pads are lpad like the text pills; the border is
+     drawn for square pills too, only the rounded caps are gated on pillr. */
   {
     int pillw = cells[ncells - 1].x + cells[ncells - 1].w + lpad;
 
@@ -3104,29 +3114,34 @@ static void tabdraw(Monitor *m, int x0, const TabCell *cells, int ncells) {
     unsigned int iw = 0, ih = 0;
     int scm = (m->sel == c) ? SchemeSel : (HIDDEN(c) ? SchemeHid : SchemeNorm);
     int cx = x0 + cells[i].x;
-    int r = (int)tab_sel_dot;
-    int gap = r > 0 ? 1 : 0;
+    int rmax = tabmarkr();
+    int gap = rmax > 0 ? 1 : 0;
     int total, top;
 
     tabicon_get(c, scm, &ic, &iw, &ih);
     /* the dot's room is reserved for every cell so the icons stay aligned;
        bar_tabdotroom() is what tabiconsize() shrank the icon by, so the icon
        and its dot always fit the row together */
-    total = (int)ih + bar_tabdotroom(r);
+    total = (int)ih + bar_tabdotroom(rmax);
     top = (bh - total) / 2;
     if (top < 0)
       top = 0;
 
     {
       int dotx = cx + cells[i].w / 2;
-      int doty = top + (int)ih + gap + r;
-      if (HIDDEN(c) && r > 0)
-        tabhiddot_paint(dotx, doty, r);
-      else if (scm == SchemeSel && r > 0)
-        tabseldot_paint(SchemeTabIcons, dotx, doty, r);
+      int doty = top + (int)ih + gap + rmax;
+      if (HIDDEN(c) && tab_dot > 0)
+        tabhiddot_paint(dotx, doty, (int)tab_dot);
+      else if (scm == SchemeSel && tab_dot > 0 && (!tab_icon_stroke || !ic))
+        tabseldot_paint(SchemeTabIcons, dotx, doty, (int)tab_dot);
     }
-    if (ic)
-      drw_pic(drw, cx + ((int)cells[i].w - (int)iw) / 2, top, iw, ih, ic);
+    if (ic) {
+      int ix = cx + ((int)cells[i].w - (int)iw) / 2;
+
+      if (scm == SchemeSel && tab_icon_stroke)
+        drw_icon_stroke(drw, ix, top, iw, ih, ic, (int)tab_icon_stroke);
+      drw_pic(drw, ix, top, iw, ih, ic);
+    }
     /* the gap after a cell belongs to it, so clicks tile the pill */
     addslot(m, cx, cells[i].w + (int)tab_icon_gap, ClkWinTitle, (Arg){.v = c});
   }

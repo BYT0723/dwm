@@ -61,10 +61,11 @@ check-x: dwm
 	done
 
 # end-to-end bar test on a private Xvfb display; needs Xvfb, xterm, xdotool,
-# xsetroot, xwd and ImageMagick (convert/compare)
+# xsetroot, xwininfo, xwd and ImageMagick (convert/compare)
 smoke: dwm
 	./tests/dwm-smoke.sh
 	./tests/icon-fallback-check.sh
+	./tests/tab-icon-stroke-check.sh
 	./tests/check-status-graphics-pill.sh
 	./tests/systray-monitor-check.sh
 	./tests/systray-guards-check.sh
