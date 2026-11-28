@@ -542,9 +542,14 @@ phase8() {
 
 	if $DRY; then
 		echo "  [DRY] make -C $dwm_src clean install"
+		echo "  [DRY] make -C $dwm_src install-ids"
 	else
 		say "编译 dwm..."
 		make -C "$dwm_src" clean install
+		# 状态 id (contrib/status-ids.sh) 是显式 opt-in：make install 本身
+		# 不写 HOME，完整 bootstrap 在这里补上，供状态守护进程读取
+		say "部署 status ids → ~/.dwm/status-ids.sh"
+		make -C "$dwm_src" install-ids
 		say "dwm 安装完成 → $(command -v dwm)"
 	fi
 }

@@ -44,6 +44,21 @@ test: tests/barparse_test tests/deskicon_test tests/xsettings_test
 	./tests/check-man-keys.sh
 	./tests/check-doc-drift.sh
 
+# X regression checks: each script owns its Xvfb display (passed as $1, one
+# unique display per script) and tears it down itself, so a plain serial loop
+# is enough. Displays :60-:72 are reserved here; keep smoke (:97) out of it.
+check-x: dwm
+	@set -e; \
+	i=60; \
+	for t in close-window-check configure-request-check cursor-theme-check \
+		demands-attention-check frame-extents-check fullscreen-titlebar-check \
+		moveresize-window-check moveresize-minsize-check moveresize-resize-dirs-check \
+		title-toggle-check window-type-float-check; do \
+		echo "==> tests/$$t.sh :$$i"; \
+		./tests/$$t.sh ":$$i"; \
+		i=$$((i + 1)); \
+	done
+
 # end-to-end bar test on a private Xvfb display; needs Xvfb, xterm, xdotool,
 # xsetroot, xwd and ImageMagick (convert/compare)
 smoke: dwm
@@ -59,15 +74,31 @@ smoke: dwm
 clean:
 	rm -f dwm ${OBJ} status-ids.h contrib/status-ids.sh dwm-${VERSION}.tar.gz tests/barparse_test tests/deskicon_test tests/xsettings_test
 
+# The tarball must be self-contained: vanitygaps.c is #included from config.h,
+# not compiled on its own, and tests/gen-status-ids.sh regenerates status-ids.h
+# at build time. The trap removes a half-copied tree on any failure.
 dist: clean
-	mkdir -p dwm-${VERSION}
-	cp -R LICENSE Makefile README config.h config.mk\
-		barparse.h deskicon.h xsettings.h status-ids.def dwm.1 drw.h util.h ${SRC} dwm.png transient.c dwm-${VERSION}
-	tar -cf dwm-${VERSION}.tar dwm-${VERSION}
+	@set -e; \
+	trap 'rm -rf dwm-${VERSION}' EXIT; \
+	rm -rf dwm-${VERSION}; \
+	mkdir -p dwm-${VERSION}/tests; \
+	cp -R LICENSE Makefile README.md config.h config.mk\
+		barparse.h deskicon.h xsettings.h status-ids.def dwm.1 drw.h util.h ${SRC}\
+		vanitygaps.c dwm.png transient.c dwm-${VERSION}; \
+	cp tests/gen-status-ids.sh dwm-${VERSION}/tests/; \
+	tar -cf dwm-${VERSION}.tar dwm-${VERSION}; \
 	gzip dwm-${VERSION}.tar
-	rm -rf dwm-${VERSION}
 
-install: all install-ids
+# Regression guard for dist: the tarball must build standalone, with nothing
+# borrowed from the source tree.
+distcheck: dist
+	@tmp=$$(mktemp -d) || exit 1; \
+	trap 'rm -rf "$$tmp"' EXIT INT TERM HUP; \
+	tar -xzf dwm-${VERSION}.tar.gz -C "$$tmp" || exit 1; \
+	make -C "$$tmp/dwm-${VERSION}" || { echo 'distcheck: tarball build failed' >&2; exit 1; }; \
+	echo "distcheck: dwm-${VERSION}.tar.gz builds cleanly"
+
+install: all
 	mkdir -p ${DESTDIR}${PREFIX}/bin
 	cp -f dwm ${DESTDIR}${PREFIX}/bin
 	chmod 755 ${DESTDIR}${PREFIX}/bin/dwm
@@ -77,7 +108,8 @@ install: all install-ids
 
 # ship the generated shell assignments to the writer's home: copy only when
 # the ids changed (an unchanged install keeps mtime and is a no-op).
-# Override: make install-ids STATUS_IDS_DIR=/somewhere
+# Explicit opt-in: plain `make install` never writes HOME; install.sh calls
+# this target itself. Override: make install-ids STATUS_IDS_DIR=/somewhere
 STATUS_IDS_DIR ?=
 install-ids: contrib/status-ids.sh
 	@dst='$(STATUS_IDS_DIR)'; \
@@ -97,9 +129,10 @@ install-ids: contrib/status-ids.sh
 		echo "install-ids: installed $$dst/status-ids.sh (restart the status daemon)"; \
 	fi
 
+# Remove only what make install put under DESTDIR/PREFIX. ~/.dwm belongs to
+# install-ids and is never touched here.
 uninstall:
 	rm -f ${DESTDIR}${PREFIX}/bin/dwm\
 		${DESTDIR}${MANPREFIX}/man1/dwm.1
-	rm ${HOME}/.dwm
 
-.PHONY: all clean dist install install-ids uninstall test smoke
+.PHONY: all check-x clean dist distcheck install install-ids uninstall test smoke

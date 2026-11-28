@@ -69,8 +69,8 @@ chmod +x install.sh
 ```
 
 Phases: 0 bootstrap (paru/dialog) → 1 build deps → 2 X11 tools → 3 fonts →
-4 shell → 5 terminal/CLI → 6 desktop components → 7 apps → 8 `make clean install`
-→ 9 deploy `~/.dwm` + dotfiles → 10 verify.
+4 shell → 5 terminal/CLI → 6 desktop components → 7 apps → 8 `make clean
+install` + `make install-ids` → 9 deploy `~/.dwm` + dotfiles → 10 verify.
 
 ### Option B: build dwm only
 
@@ -102,17 +102,18 @@ Runtime (full list + consumer script per package: `install.sh` Phases 2–7):
 | Command                                       | Description                                                                    |
 | --------------------------------------------- | ------------------------------------------------------------------------------ |
 | `make` / `make clean && make`                 | Build `dwm` (must stay warning-free)                                           |
-| `sudo make install`                           | Install binary + man page (`PREFIX=/usr/local`, see `config.mk`)               |
-| `make install-ids [STATUS_IDS_DIR=...]`       | Ship generated `contrib/status-ids.sh` to `~/.dwm` (only when changed)         |
+| `sudo make install`                           | Binary + man page (`PREFIX=/usr/local`, see `config.mk`); never writes `$HOME` |
+| `make install-ids [STATUS_IDS_DIR=...]`       | Explicit opt-in: ship generated `contrib/status-ids.sh` to `~/.dwm` (only when changed); `install.sh` runs it |
 | `make test`                                   | X-free checks: `barparse` geometry/parsing, status-ids + key/doc drift, hold/switcher guards |
+| `make check-x`                                | X regression suite: 11 Xvfb checks on displays `:60`–`:72`, serially |
 | `make smoke`                                  | E2E bar test on a private Xvfb display (screenshot, click scan, pill graphics) |
-| `make clean` / `make dist` / `make uninstall` | Clean artifacts / build tarball / uninstall                                    |
+| `make clean` / `make dist` / `make distcheck` / `make uninstall` | Clean artifacts / build tarball / build tarball and verify it compiles / uninstall |
 | `./install.sh [--all] [--cn] [--dry-run]`     | Full Arch environment bootstrap (see Quick Start)                              |
 
-`make smoke` additionally needs `Xvfb`, `xterm`, `xdotool`, `xsetroot`, `xwd` and
-ImageMagick (`convert`/`compare`). It starts dwm on a throwaway `HOME` and
-screenshots the bar, so run it on a machine where starting a headless X server
-is acceptable.
+`make check-x` and `make smoke` additionally need `Xvfb`, `xterm`, `xdotool`,
+`xsetroot`, `xwd` and ImageMagick (`convert`/`compare`). They start dwm on a
+throwaway `HOME` and screenshot the bar, so run them on a machine where
+starting a headless X server is acceptable.
 
 ## Configuration
 
@@ -134,9 +135,10 @@ All user configuration lives in `config.h`, grouped by area and named
 - **Keys/buttons/status**: `keys[]` (`MODKEY = Mod4`), `buttons[]`,
   `statuscmd[]` (`$HOME/.dwm/dwm-statuscmd.sh $INDEX $BUTTON`).
 - **Status ids**: edit only `status-ids.def`, then rebuild. `make` regenerates
-  both consumers; `make install-ids` ships the shell side; restart the status
-  daemon afterwards. Ids are control bytes in 1–31 and must be unique; the
-  generator rejects out-of-range or duplicate ids.
+  both consumers; `make install-ids` ships the shell side (`make install` does
+  not write `$HOME`; `install.sh` runs `install-ids` for you); restart the
+  status daemon afterwards. Ids are control bytes in 1–31 and must be unique;
+  the generator rejects out-of-range or duplicate ids.
 
 Key bindings worth knowing:
 
