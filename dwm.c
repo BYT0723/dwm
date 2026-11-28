@@ -345,9 +345,11 @@ struct Systray {
 };
 
 /* function declarations */
+static int activateclient(Client *c);
 static void applyrules(Client *c);
 static int applysizehints(Client *c, int *x, int *y, int *w, int *h,
                           int interact);
+static void applypertag(Monitor *m);
 static void arrange(Monitor *m);
 static void arrangemon(Monitor *m);
 static void attach(Client *c);
@@ -394,6 +396,8 @@ static int tabicon_get(Client *c, int scm, Picture *pic, unsigned int *w,
 static void tabseldot_paint(int scm, int cx, int cy, int r);
 static void drawdisc(int x, int y, int d);
 static uint32_t prealpha(uint32_t p, uint32_t custom_alpha);
+static void iconscale(uint32_t w, uint32_t h, uint32_t target, uint32_t *cw,
+                      uint32_t *ch);
 static void tabdraw(Monitor *m, int x, const TabCell *cells, int ncells);
 static int titleh(Client *c);
 static void updatenodecor(Client *c);
@@ -408,6 +412,7 @@ static int titlebtnsat(Client *c, int x, int y);
 static Client *frameclient(Window w);
 static void enternotify(XEvent *e);
 static void expose(XEvent *e);
+static unsigned int firsttag(unsigned int set);
 static void focus(Client *c);
 static void focusin(XEvent *e);
 static Client *focusclient(Monitor *m);
@@ -447,6 +452,15 @@ static void hide(const Arg *arg, unsigned int event);
 static void hideclient(Client *c);
 static void hidewin(Client *c);
 static void incnmaster(const Arg *arg, unsigned int event);
+static void initatoms(void);
+static void initbars(void);
+static void initcursors(void);
+static void initevents(void);
+static void initewmh(void);
+static void initfonts(void);
+static void initmetrics(void);
+static void initschemes(void);
+static void initscreen(void);
 static void keyevent(XEvent *e);
 static void leavenotify(XEvent *e);
 static void killclient(const Arg *arg, unsigned int event);
@@ -459,6 +473,8 @@ static void monocle(Monitor *m);
 static void motionnotify(XEvent *e);
 static void movemouse(const Arg *arg, unsigned int event);
 static Client *nexttiled(Client *c);
+static void persistenvtags(void);
+static void persiststate(void);
 static void pop(Client *);
 static void propertynotify(XEvent *e);
 static void quit(const Arg *arg, unsigned int event);
@@ -472,6 +488,7 @@ static void resizemouse(const Arg *arg, unsigned int event);
 static void resizerequest(XEvent *e);
 static void restack(Monitor *m);
 static void restoreclientorder(void);
+static void restoreenvtags(void);
 static void restorefocus(void);
 static void restorestacking(void);
 static void run(void);
@@ -532,11 +549,13 @@ static void hoverhide(void);
 static void hovershow(Client *c, int tx);
 static void showtagpreview(unsigned int i);
 static void switcher(const Arg *arg, unsigned int event);
+static void switcherclamp(int nvis);
 static void switchercollect(void);
 static void switchercommit(Client *c);
 static void switcherdraw(void);
 static void switcherdrawstrip(void);
 static void switcherhide(void);
+static void switcherwin_prepare(unsigned int w, unsigned int h);
 static void takesnapshot(Client *c);
 static void takepreview(void);
 static int tagtextw(unsigned int i);
@@ -1201,23 +1220,8 @@ void clientmessage(XEvent *e) {
           desktop_pending = c;
           if (!c->isurgent)
             seturgent(c, 1);
-        } else {
-          unsigned int tag;
-
-          for (tag = 0; tag < LENGTH(tags) && !(c->tags & 1 << tag); tag++)
-            ;
-          setcurrentmon(c->mon);
-          if (tag < LENGTH(tags) && !(c->tags & selmon->tagset[selmon->seltags])) {
-            Arg a = {.ui = 1 << tag};
-
-            view(&a, KeyPressMask);
-          }
-          if (HIDDEN(c))
-            showwin(c); /* an activated hidden client must be displayed */
-          focus(c);
-          if (c)
-            restack(selmon);
-        }
+        } else
+          activateclient(c);
       }
     } else if (c != selmon->sel && !c->isurgent) {
       seturgent(c, 1);
@@ -4010,6 +4014,22 @@ static uint32_t prealpha(uint32_t p, uint32_t custom_alpha) {
   return (rb & 0xFF00FFu) | (g & 0x00FF00u) | (a << 24u);
 }
 
+/* fit w x h into target preserving the aspect ratio, never returning 0 */
+static void iconscale(uint32_t w, uint32_t h, uint32_t target, uint32_t *cw,
+                      uint32_t *ch) {
+  if (w <= h) {
+    *ch = target;
+    *cw = w * target / h;
+    if (*cw == 0)
+      *cw = 1;
+  } else {
+    *cw = target;
+    *ch = h * target / w;
+    if (*ch == 0)
+      *ch = 1;
+  }
+}
+
 Picture geticonprop(Window win, unsigned int *picw, unsigned int *pich,
                     unsigned int alpha, int target) {
   int format;
@@ -4051,14 +4071,7 @@ Picture geticonprop(Window win, unsigned int *picw, unsigned int *pich,
   if ((w = *(bstp - 2)) == 0 || (h = *(bstp - 1)) == 0) { XFree(p); return None; }
 
   uint32_t icw, ich;
-  if (w <= h) {
-    ich = target; icw = w * target / h;
-    if (icw == 0) icw = 1;
-  }
-  else {
-    icw = target; ich = h * target / w;
-    if (ich == 0) ich = 1;
-  }
+  iconscale(w, h, (uint32_t)target, &icw, &ich);
   *picw = icw; *pich = ich;
 
   uint32_t i, *bstp32 = (uint32_t *)bstp;
@@ -4096,17 +4109,7 @@ static Picture loadiconimage(Imlib_Image im, unsigned int alpha, int target,
     imlib_free_image();
     return None;
   }
-  if (w <= h) {
-    ch = target;
-    cw = w * (uint32_t)target / h;
-    if (cw == 0)
-      cw = 1;
-  } else {
-    cw = target;
-    ch = h * (uint32_t)target / w;
-    if (ch == 0)
-      ch = 1;
-  }
+  iconscale(w, h, (uint32_t)target, &cw, &ch);
   /* scale first so an oversized source never turns into a full-resolution
      temporary buffer; the final picture is built from the target-sized data */
   scaled = imlib_create_cropped_scaled_image(0, 0, (int)w, (int)h, (int)cw,
@@ -4481,6 +4484,34 @@ static int desktophide(void) {
   return 1;
 }
 
+/* shared client activation for EWMH, the desktop hold and the switcher:
+   jump to the client's monitor and tag, revive it when hidden, then focus
+   and restack. Returns 0 when c is no longer managed, so callers holding a
+   snapshot can give up. */
+static int activateclient(Client *c) {
+  Monitor *m;
+  int tag;
+
+  if (!c)
+    return 0;
+  for (m = mons; m && !managedon(c, m); m = m->next)
+    ;
+  if (!m)
+    return 0;
+  setcurrentmon(m);
+  tag = tagindex(c->tags);
+  if (tag >= 0 && !(c->tags & selmon->tagset[selmon->seltags])) {
+    Arg a = {.ui = 1u << tag};
+
+    view(&a, KeyPressMask);
+  }
+  if (HIDDEN(c))
+    showwin(c);
+  focus(c);
+  restack(selmon);
+  return 1;
+}
+
 /* release phase: restore only the clients this feature hid */
 static void desktoprestore(void) {
   Client *c, *save, *pend;
@@ -4521,30 +4552,8 @@ static void desktoprestore(void) {
       focus(c);
   }
   restack(selmon);
-  if (pend) {
-    Monitor *m;
-    int ok = 0;
-
-    for (m = mons; m && !(ok = managedon(pend, m)); m = m->next)
-      ;
-    if (ok) {
-      unsigned int tag;
-
-      for (tag = 0; tag < LENGTH(tags) && !(pend->tags & 1 << tag); tag++)
-        ;
-      setcurrentmon(pend->mon);
-      if (tag < LENGTH(tags) &&
-          !(pend->tags & selmon->tagset[selmon->seltags])) {
-        Arg a = {.ui = 1 << tag};
-
-        view(&a, KeyPressMask);
-      }
-      if (HIDDEN(pend))
-        showwin(pend);
-      focus(pend);
-      restack(selmon);
-    }
-  }
+  if (pend)
+    activateclient(pend);
 }
 
 /* events that cannot wait for the restore: they create or expose windows,
@@ -4676,18 +4685,53 @@ static void switcherhide(void) {
     freestage(switcherlist[i]);
 }
 
-static void switcherdraw(void) {
+/* centre the overlay on selmon and (re)create it at w x h */
+static void switcherwin_prepare(unsigned int w, unsigned int h) {
   Monitor *m = selmon;
   XSetWindowAttributes wa = {.override_redirect = True,
                              .background_pixel = 0,
                              .border_pixel = 0,
                              .colormap = cmap,
                              .event_mask = NoEventMask};
+  int x = m->mx + (m->mw - (int)w) / 2;
+  int y = m->my + (m->mh - (int)h) / 2;
+
+  if (!switchwin) {
+    switchwin = XCreateWindow(dpy, root, x, y, w, h, 0, depth, InputOutput,
+                              visual,
+                              CWOverrideRedirect | CWBackPixel |
+                                  CWBorderPixel | CWColormap | CWEventMask,
+                              &wa);
+    XStoreName(dpy, switchwin, "dwm-switcher");
+    XChangeProperty(dpy, switchwin, netatom[NetWMWindowType], XA_ATOM, 32,
+                    PropModeReplace,
+                    (unsigned char *)&netatom[NetWMWindowTypeTooltip], 1);
+    switchdrw = drw_create(dpy, screen, switchwin, w, h, visual, depth, cmap);
+    drw_setfontset(switchdrw, fonts_set);
+  }
+  drw_resize(switchdrw, w, h);
+  XMoveResizeWindow(dpy, switchwin, x, y, w, h);
+}
+
+/* keep the highlight inside the visible rows */
+static void switcherclamp(int nvis) {
+  if (switchersel < switcheroff)
+    switcheroff = switchersel;
+  if (switchersel >= switcheroff + nvis)
+    switcheroff = switchersel - nvis + 1;
+  if (switcheroff > switchern - nvis)
+    switcheroff = switchern - nvis;
+  if (switcheroff < 0)
+    switcheroff = 0;
+}
+
+static void switcherdraw(void) {
+  Monitor *m = selmon;
   Client *c;
   Picture ic = None;
   unsigned int iw = 0, ih = 0;
   unsigned int w, h, tw = 0, textw, tagw;
-  int lh, rh, pad, isz, rows, row, i, x, y, ry, tag;
+  int lh, rh, pad, isz, rows, row, i, ry, tag;
   char titlebuf[512], tagbuf[16];
 
   if (switcher_layout == SwitcherStrip) {
@@ -4719,28 +4763,8 @@ static void switcherdraw(void) {
     rows--;
     h = (unsigned int)(rows * rh + pad * 2);
   }
-  x = m->mx + (m->mw - (int)w) / 2;
-  y = m->my + (m->mh - (int)h) / 2;
-  if (!switchwin) {
-    switchwin = XCreateWindow(dpy, root, x, y, w, h, 0, depth, InputOutput,
-                              visual,
-                              CWOverrideRedirect | CWBackPixel |
-                                  CWBorderPixel | CWColormap | CWEventMask,
-                              &wa);
-    XStoreName(dpy, switchwin, "dwm-switcher");
-    XChangeProperty(dpy, switchwin, netatom[NetWMWindowType], XA_ATOM, 32,
-                    PropModeReplace,
-                    (unsigned char *)&netatom[NetWMWindowTypeTooltip], 1);
-    switchdrw = drw_create(dpy, screen, switchwin, w, h, visual, depth, cmap);
-    drw_setfontset(switchdrw, fonts_set);
-  }
-  drw_resize(switchdrw, w, h);
-  XMoveResizeWindow(dpy, switchwin, x, y, w, h);
-  /* keep the highlight inside the visible window */
-  if (switchersel < switcheroff)
-    switcheroff = switchersel;
-  if (switchersel >= switcheroff + rows)
-    switcheroff = switchersel - rows + 1;
+  switcherwin_prepare(w, h);
+  switcherclamp(rows);
   drw_setscheme(switchdrw, scheme[SchemeTooltip]);
   drw_rect(switchdrw, 0, 0, w, h, 1, 1); /* solid background */
   for (row = 0; row < rows; row++) {
@@ -4780,15 +4804,10 @@ static void switcherdraw(void) {
    the title row below each card. */
 static void switcherdrawstrip(void) {
   Monitor *m = selmon;
-  XSetWindowAttributes wa = {.override_redirect = True,
-                             .background_pixel = 0,
-                             .border_pixel = 0,
-                             .colormap = cmap,
-                             .event_mask = NoEventMask};
   Client *c;
   Picture ic = None;
   unsigned int w, h, iw = 0, ih = 0;
-  int lh, pad, gap, cardw, cardh, thumbh, nvis, row, idx, cx, cy, x, y;
+  int lh, pad, gap, cardw, cardh, thumbh, nvis, row, idx, cx, cy;
   int avail, ty, tw2, th2, isz, trow;
   unsigned int tw;
   char titlebuf[512];
@@ -4814,34 +4833,10 @@ static void switcherdrawstrip(void) {
     nvis = 1;
   if (nvis > switchern)
     nvis = switchern;
-  /* keep the highlight inside the visible window */
-  if (switchersel < switcheroff)
-    switcheroff = switchersel;
-  if (switchersel >= switcheroff + nvis)
-    switcheroff = switchersel - nvis + 1;
-  if (switcheroff > switchern - nvis)
-    switcheroff = switchern - nvis;
-  if (switcheroff < 0)
-    switcheroff = 0;
+  switcherclamp(nvis);
   w = (unsigned int)(nvis * (cardw + gap) - gap + pad * 2);
   h = (unsigned int)(cardh + pad * 2);
-  x = m->mx + (m->mw - (int)w) / 2;
-  y = m->my + (m->mh - (int)h) / 2;
-  if (!switchwin) {
-    switchwin = XCreateWindow(dpy, root, x, y, w, h, 0, depth, InputOutput,
-                              visual,
-                              CWOverrideRedirect | CWBackPixel |
-                                  CWBorderPixel | CWColormap | CWEventMask,
-                              &wa);
-    XStoreName(dpy, switchwin, "dwm-switcher");
-    XChangeProperty(dpy, switchwin, netatom[NetWMWindowType], XA_ATOM, 32,
-                    PropModeReplace,
-                    (unsigned char *)&netatom[NetWMWindowTypeTooltip], 1);
-    switchdrw = drw_create(dpy, screen, switchwin, w, h, visual, depth, cmap);
-    drw_setfontset(switchdrw, fonts_set);
-  }
-  drw_resize(switchdrw, w, h);
-  XMoveResizeWindow(dpy, switchwin, x, y, w, h);
+  switcherwin_prepare(w, h);
   drw_setscheme(switchdrw, scheme[SchemeTooltip]);
   drw_rect(switchdrw, 0, 0, w, h, 1, 1); /* solid background */
   for (row = 0; row < nvis; row++) {
@@ -4905,27 +4900,7 @@ static void switcherdrawstrip(void) {
 }
 
 static void switchercommit(Client *c) {
-  Monitor *m;
-  unsigned int tag;
-  Arg a;
-
-  for (m = mons; m && !managedon(c, m); m = m->next)
-    ;
-  if (!m)
-    return;
-  setcurrentmon(m);
-  if (!(c->tags & selmon->tagset[selmon->seltags])) {
-    for (tag = 0; tag < LENGTH(tags) && !(c->tags & 1 << tag); tag++)
-      ;
-    if (tag < LENGTH(tags)) {
-      a.ui = 1 << tag;
-      view(&a, KeyPressMask);
-    }
-  }
-  if (HIDDEN(c))
-    showwin(c);
-  focus(c);
-  restack(selmon);
+  activateclient(c);
 }
 
 /* the switcher row in keys[] is the single source of truth: its key
@@ -6101,18 +6076,29 @@ void setstateprop(Window w, Atom a, unsigned long *vals, int nvals) {
     XDeleteProperty(dpy, w, a);
 }
 
-void setup(void) {
-  int i;
-  XSetWindowAttributes wa;
-  Atom utf8string;
+/* 1-based index of the first selected tag, 0 when no tag is selected */
+static unsigned int firsttag(unsigned int set) {
+  unsigned int i;
 
-  /* clean up any zombies immediately */
-  sigchld(0);
+  for (i = 0; i < LENGTH(tags); i++)
+    if (set & 1u << i)
+      return i + 1;
+  return 0;
+}
 
-  signal(SIGHUP, sighup);
-  signal(SIGTERM, sigterm);
+/* apply the per-tag layout state for m's current tag */
+static void applypertag(Monitor *m) {
+  unsigned int t = m->pertag->curtag;
 
-  /* init screen */
+  m->nmaster = m->pertag->nmasters[t];
+  m->mfact = m->pertag->mfacts[t];
+  m->sellt = m->pertag->sellts[t];
+  m->lt[m->sellt] = m->pertag->ltidxs[t][m->sellt];
+  m->lt[m->sellt ^ 1] = m->pertag->ltidxs[t][m->sellt ^ 1];
+}
+
+/* init screen, root window and the drawing context */
+static void initscreen(void) {
   screen = DefaultScreen(dpy);
   sw = DisplayWidth(dpy, screen);
   sh = DisplayHeight(dpy, screen);
@@ -6128,24 +6114,28 @@ void setup(void) {
   flatbar = bar_mode == BarModeFlat && depth == 24;
   flatborder = flatbar ? (int)bar_borderpx : 0;
   drw = drw_create(dpy, screen, root, sw, sh, visual, depth, cmap);
+}
+
+/* load the bar fonts; the stacked rows reuse the main families at a smaller
+   size, so Nerd Font coverage and the CJK fallback order match the bar */
+static void initfonts(void) {
+  char sbuf[LENGTH(fonts)][128];
+  const char *snames[LENGTH(fonts)];
+  unsigned int i;
+
   if (!(fonts_set = drw_fontset_create(drw, fonts, LENGTH(fonts))))
     die("no fonts could be loaded.");
   fonts_highlight_set = drw_fontset_create(drw, fonts_highlight, LENGTH(fonts_highlight));
-  {
-    /* stacked rows reuse the main families at a smaller size, so Nerd Font
-       coverage and the CJK fallback order match the bar exactly */
-    char sbuf[LENGTH(fonts)][128];
-    const char *snames[LENGTH(fonts)];
-    unsigned int i;
-
-    for (i = 0; i < LENGTH(fonts); i++) {
-      bar_pixelsize(fonts[i], stacked_fontsize, sbuf[i], sizeof sbuf[i]);
-      snames[i] = sbuf[i];
-    }
-    fonts_stacked_set = drw_fontset_create(drw, snames, LENGTH(snames));
+  for (i = 0; i < LENGTH(fonts); i++) {
+    bar_pixelsize(fonts[i], stacked_fontsize, sbuf[i], sizeof sbuf[i]);
+    snames[i] = sbuf[i];
   }
+  fonts_stacked_set = drw_fontset_create(drw, snames, LENGTH(snames));
   drw_setfontset(drw, fonts_set); /* drw_fontset_create overwrites drw->fonts */
+}
 
+/* derive the bar metrics from the loaded font */
+static void initmetrics(void) {
   // NOTE: halving lpad avoids rounding cracks in status text width
   /*  lrpad = drw->fonts->h; */
   /* lpad = lrpad/2; */
@@ -6157,42 +6147,39 @@ void setup(void) {
   th = title_show ? drw->fonts->h + 2 * title_pad : 0;
   sp = bar_pad_h;
   vp = (topbar == 1) ? bar_pad_v : -bar_pad_v;
-  updategeom();
-  {
-    Monitor *m;
-    for (m = mons; m; m = m->next) {
-      char buf[32];
-      snprintf(buf, sizeof(buf), "DWM_TAG_%d", m->num);
-      char *env = getenv(buf);
-      if (env) {
-        unsigned int ts = atoi(env);
-        if (ts & TAGMASK) {
-          int i;
-          m->tagset[m->seltags] = ts & TAGMASK;
-          /* keep pertag->curtag in sync with the restored tagset so
-             focusmode()/tile()/getgaps() see the same tag as ISVISIBLE() */
-          if (m->tagset[m->seltags] == TAGMASK)
-            m->pertag->curtag = 0;
-          else {
-            for (i = 0; !(m->tagset[m->seltags] & 1 << i); i++)
-              ;
-            m->pertag->curtag = i + 1;
-          }
-          m->pertag->prevtag = m->pertag->curtag;
-          m->nmaster = m->pertag->nmasters[m->pertag->curtag];
-          m->mfact = m->pertag->mfacts[m->pertag->curtag];
-          m->sellt = m->pertag->sellts[m->pertag->curtag];
-          m->lt[m->sellt] = m->pertag->ltidxs[m->pertag->curtag][m->sellt];
-          m->lt[m->sellt ^ 1] =
-              m->pertag->ltidxs[m->pertag->curtag][m->sellt ^ 1];
-          m->showbar = m->pertag->showbars[m->pertag->curtag];
-        }
-        unsetenv(buf);
+}
+
+/* restore the tagset each monitor had before a hot restart */
+static void restoreenvtags(void) {
+  Monitor *m;
+
+  for (m = mons; m; m = m->next) {
+    char buf[32];
+    char *env;
+
+    snprintf(buf, sizeof(buf), "DWM_TAG_%d", m->num);
+    env = getenv(buf);
+    if (env) {
+      unsigned int ts = atoi(env);
+      if (ts & TAGMASK) {
+        m->tagset[m->seltags] = ts & TAGMASK;
+        /* keep pertag->curtag in sync with the restored tagset so
+           focusmode()/tile()/getgaps() see the same tag as ISVISIBLE() */
+        if (m->tagset[m->seltags] == TAGMASK)
+          m->pertag->curtag = 0;
+        else
+          m->pertag->curtag = firsttag(m->tagset[m->seltags]);
+        m->pertag->prevtag = m->pertag->curtag;
+        applypertag(m);
+        m->showbar = m->pertag->showbars[m->pertag->curtag];
       }
+      unsetenv(buf);
     }
   }
-  /* init atoms */
-  utf8string = XInternAtom(dpy, "UTF8_STRING", False);
+}
+
+/* init atoms */
+static void initatoms(void) {
   wmatom[WMProtocols] = XInternAtom(dpy, "WM_PROTOCOLS", False);
   wmatom[WMDelete] = XInternAtom(dpy, "WM_DELETE_WINDOW", False);
   wmatom[WMState] = XInternAtom(dpy, "WM_STATE", False);
@@ -6261,17 +6248,24 @@ void setup(void) {
   xatom[SystrayClass] = XInternAtom(dpy, "_DWM_SYSTRAY_CLASS", False);
   motifwmhints = XInternAtom(dpy, "_MOTIF_WM_HINTS", False);
   gtkframeextents = XInternAtom(dpy, "_GTK_FRAME_EXTENTS", False);
-  /* init cursors (themed via libXcursor, core shape as fallback) */
-  {
-    static const char *normal[] = { "left_ptr", NULL };
-    static const char *move[] = { "move", "fleur", NULL };
+}
 
-    cursor[CurNormal] = drw_cur_create_named(drw, normal, XC_left_ptr);
-    cursor[CurMove] = drw_cur_create_named(drw, move, XC_fleur);
-    for (i = 0; i < 8; i++)
-      sizecursor[i] = drw_cur_create_named(drw, sizenames[i], sizeshapes[i]);
-  }
-  /* init appearance */
+/* init cursors (themed via libXcursor, core shape as fallback) */
+static void initcursors(void) {
+  static const char *normal[] = { "left_ptr", NULL };
+  static const char *move[] = { "move", "fleur", NULL };
+  int i;
+
+  cursor[CurNormal] = drw_cur_create_named(drw, normal, XC_left_ptr);
+  cursor[CurMove] = drw_cur_create_named(drw, move, XC_fleur);
+  for (i = 0; i < 8; i++)
+    sizecursor[i] = drw_cur_create_named(drw, sizenames[i], sizeshapes[i]);
+}
+
+/* init appearance */
+static void initschemes(void) {
+  int i;
+
   scheme = ecalloc(LENGTH(colors) + 1, sizeof(Clr *));
   /* the extra slot is the status working scheme: status drawing mutates
      drw->scheme in place with its ^c/^b codes, so it runs on a copy and
@@ -6280,12 +6274,20 @@ void setup(void) {
       drw_scm_create(drw, colors[SchemeStatus], alphas[SchemeStatus], 3);
   for (i = 0; i < LENGTH(colors); i++)
     scheme[i] = drw_scm_create(drw, colors[i], alphas[i], 3);
-  /* init system tray */
+}
+
+/* init the system tray and the bar windows */
+static void initbars(void) {
   if (tray_show)
     updatesystray(0);
-  /* init bars */
   updatebars();
   updatestatus();
+}
+
+/* EWMH: supporting window, supported atoms and the desktop hints */
+static void initewmh(void) {
+  Atom utf8string = XInternAtom(dpy, "UTF8_STRING", False);
+
   /* supporting window for NetWMCheck */
   wmcheckwin = XCreateSimpleWindow(dpy, root, 0, 0, 1, 1, 0, 0, 0);
   XChangeProperty(dpy, wmcheckwin, netatom[NetWMCheck], XA_WINDOW, 32,
@@ -6343,7 +6345,12 @@ void setup(void) {
   updatenumberofdesktops();
   updatedesktopnames();
   updatecurrentdesktop();
-  /* select events */
+}
+
+/* select the root events and start handling input */
+static void initevents(void) {
+  XSetWindowAttributes wa;
+
   wa.cursor = cursor[CurNormal]->cursor;
   wa.event_mask = SubstructureRedirectMask | SubstructureNotifyMask |
                   ButtonPressMask | PointerMotionMask | EnterWindowMask |
@@ -6356,6 +6363,26 @@ void setup(void) {
   /* all handlers are live and mons/selmon now exist: a queued restart
      signal may run without racing half-initialised state */
   blockrestartsignals(0);
+}
+
+void setup(void) {
+  /* clean up any zombies immediately */
+  sigchld(0);
+
+  signal(SIGHUP, sighup);
+  signal(SIGTERM, sigterm);
+
+  initscreen();
+  initfonts();
+  initmetrics();
+  updategeom();
+  restoreenvtags();
+  initatoms();
+  initcursors();
+  initschemes();
+  initbars();
+  initewmh();
+  initevents();
 }
 
 void seturgent(Client *c, int urg) {
@@ -6862,7 +6889,6 @@ void toggletag(const Arg *arg, unsigned int event) {
 void toggleview(const Arg *arg, unsigned int event) {
   unsigned int newtagset =
       selmon->tagset[selmon->seltags] ^ (arg->ui & TAGMASK);
-  int i;
 
   if (newtagset) {
     takepreview();
@@ -6876,19 +6902,11 @@ void toggleview(const Arg *arg, unsigned int event) {
       /* the current tag is gone or 0 means "all tags": fall back to the
          first tag still selected */
       selmon->pertag->prevtag = selmon->pertag->curtag;
-      for (i = 0; !(newtagset & 1u << i); i++)
-        ;
-      selmon->pertag->curtag = i + 1;
+      selmon->pertag->curtag = firsttag(newtagset);
     }
 
     /* apply settings for this view */
-    selmon->nmaster = selmon->pertag->nmasters[selmon->pertag->curtag];
-    selmon->mfact = selmon->pertag->mfacts[selmon->pertag->curtag];
-    selmon->sellt = selmon->pertag->sellts[selmon->pertag->curtag];
-    selmon->lt[selmon->sellt] =
-        selmon->pertag->ltidxs[selmon->pertag->curtag][selmon->sellt];
-    selmon->lt[selmon->sellt ^ 1] =
-        selmon->pertag->ltidxs[selmon->pertag->curtag][selmon->sellt ^ 1];
+    applypertag(selmon);
 
     if (selmon->showbar != selmon->pertag->showbars[selmon->pertag->curtag])
       togglebar(NULL, event);
@@ -7864,7 +7882,6 @@ void updatewmhints(Client *c) {
 }
 
 void view(const Arg *arg, unsigned int event) {
-  int i;
   unsigned int tmptag;
 
   if ((arg->ui & TAGMASK) == selmon->tagset[selmon->seltags])
@@ -7877,24 +7894,15 @@ void view(const Arg *arg, unsigned int event) {
 
     if (arg->ui == ~0)
       selmon->pertag->curtag = 0;
-    else {
-      for (i = 0; !(arg->ui & 1 << i); i++)
-        ;
-      selmon->pertag->curtag = i + 1;
-    }
+    else
+      selmon->pertag->curtag = firsttag(arg->ui & TAGMASK);
   } else {
     tmptag = selmon->pertag->prevtag;
     selmon->pertag->prevtag = selmon->pertag->curtag;
     selmon->pertag->curtag = tmptag;
   }
 
-  selmon->nmaster = selmon->pertag->nmasters[selmon->pertag->curtag];
-  selmon->mfact = selmon->pertag->mfacts[selmon->pertag->curtag];
-  selmon->sellt = selmon->pertag->sellts[selmon->pertag->curtag];
-  selmon->lt[selmon->sellt] =
-      selmon->pertag->ltidxs[selmon->pertag->curtag][selmon->sellt];
-  selmon->lt[selmon->sellt ^ 1] =
-      selmon->pertag->ltidxs[selmon->pertag->curtag][selmon->sellt ^ 1];
+  applypertag(selmon);
 
   if (selmon->showbar != selmon->pertag->showbars[selmon->pertag->curtag])
     togglebar(NULL, event);
@@ -8174,6 +8182,74 @@ void restorefocus(void) {
   arrange(NULL);
 }
 
+/* persist the client monitors, tags and geometry for the next hot restart */
+static void persiststate(void) {
+  // Store the client's current monitor, tag and floating state
+  Atom da = XInternAtom(dpy, "_DWM_MONITOR", False);
+  Atom dta = XInternAtom(dpy, "_DWM_TAG", False);
+  Atom dfa = XInternAtom(dpy, "_DWM_FLOATING", False);
+  Atom dfs = XInternAtom(dpy, "_DWM_FULLSCREEN", False);
+  Monitor *m;
+  Client *c;
+
+  for (m = mons; m; m = m->next)
+    for (c = m->clients; c; c = c->next) {
+      unsigned long monnum = (unsigned long)m->num;
+      unsigned long tag = c->tags;
+      unsigned long fl = c->isfloating;
+      unsigned long fstate[7] = {c->isfullscreen, c->oldx, c->oldy, c->oldw,
+                                 c->oldh, c->oldstate, c->oldbw};
+      setstateprop(c->win, da, &monnum, 1);
+      setstateprop(c->win, dta, &tag, 1);
+      setstateprop(c->win, dfa, &fl, 1);
+      setstateprop(c->win, dfs, fstate, c->isfullscreen ? 7 : 0);
+    }
+  // Store the stacking order (bottom → top) as client windows; on
+  // restart the frames are recreated, so only client ids stay valid
+  {
+    Atom sa = XInternAtom(dpy, "_DWM_STACKING", False);
+    Monitor *sm;
+    Client *sc;
+
+    XDeleteProperty(dpy, root, sa);
+    for (sm = mons; sm; sm = sm->next)
+      /* m->stack head is topmost: prepend so the property reads bottom → top */
+      for (sc = sm->stack; sc; sc = sc->snext)
+        XChangeProperty(dpy, root, sa, XA_WINDOW, 32, PropModePrepend,
+                        (unsigned char *)&sc->win, 1);
+  }
+  // Store the tile order per monitor
+  {
+    char name[64];
+
+    for (m = mons; m; m = m->next) {
+      Client *cc;
+
+      snprintf(name, sizeof(name), "_DWM_CLIENTORDER_%d", m->num);
+      Atom ca = XInternAtom(dpy, name, False);
+      XDeleteProperty(dpy, root, ca);
+      for (cc = m->clients; cc; cc = cc->next)
+        XChangeProperty(dpy, root, ca, XA_WINDOW, 32, PropModeAppend,
+                        (unsigned char *)&cc->win, 1);
+    }
+  }
+}
+
+/* the env tags survive the execvp that the X properties do not */
+static void persistenvtags(void) {
+  Monitor *m;
+
+  // Store the monitor's current tag in the environment variable DWM_TAG_%d
+  for (m = mons; m; m = m->next) {
+    char buf[32];
+    char val[8];
+
+    snprintf(buf, sizeof(buf), "DWM_TAG_%d", m->num);
+    snprintf(val, sizeof(val), "%u", m->tagset[m->seltags]);
+    setenv(buf, val, 1);
+  }
+}
+
 int main(int argc, char *argv[]) {
   blockrestartsignals(1);
   if (argc == 2 && !strcmp("-v", argv[1]))
@@ -8202,63 +8278,10 @@ int main(int argc, char *argv[]) {
     /* block across execvp: the new image must reach setup() before a
        queued restart signal is allowed to run (see blockrestartsignals) */
     blockrestartsignals(1);
-    // Store the client's current monitor, tag and floating state
-    Atom da = XInternAtom(dpy, "_DWM_MONITOR", False);
-    Atom dta = XInternAtom(dpy, "_DWM_TAG", False);
-    Atom dfa = XInternAtom(dpy, "_DWM_FLOATING", False);
-    Atom dfs = XInternAtom(dpy, "_DWM_FULLSCREEN", False);
-    Monitor *m;
-    Client *c;
-    for (m = mons; m; m = m->next)
-      for (c = m->clients; c; c = c->next) {
-        unsigned long monnum = (unsigned long)m->num;
-        unsigned long tag = c->tags;
-        unsigned long fl = c->isfloating;
-        unsigned long fstate[7] = {c->isfullscreen, c->oldx, c->oldy, c->oldw,
-                                   c->oldh, c->oldstate, c->oldbw};
-        setstateprop(c->win, da, &monnum, 1);
-        setstateprop(c->win, dta, &tag, 1);
-        setstateprop(c->win, dfa, &fl, 1);
-        setstateprop(c->win, dfs, fstate, c->isfullscreen ? 7 : 0);
-      }
-    // Store the stacking order (bottom → top) as client windows; on
-    // restart the frames are recreated, so only client ids stay valid
-    {
-      Atom sa = XInternAtom(dpy, "_DWM_STACKING", False);
-      Monitor *sm;
-      Client *sc;
-      XDeleteProperty(dpy, root, sa);
-      for (sm = mons; sm; sm = sm->next)
-        /* m->stack head is topmost: prepend so the property reads bottom → top */
-        for (sc = sm->stack; sc; sc = sc->snext)
-          XChangeProperty(dpy, root, sa, XA_WINDOW, 32, PropModePrepend,
-                          (unsigned char *)&sc->win, 1);
-    }
-    // Store the tile order per monitor
-    {
-      char name[64];
-      for (m = mons; m; m = m->next) {
-        Client *c;
-        snprintf(name, sizeof(name), "_DWM_CLIENTORDER_%d", m->num);
-        Atom ca = XInternAtom(dpy, name, False);
-        XDeleteProperty(dpy, root, ca);
-        for (c = m->clients; c; c = c->next)
-          XChangeProperty(dpy, root, ca, XA_WINDOW, 32, PropModeAppend,
-                          (unsigned char *)&c->win, 1);
-      }
-    }
+    persiststate();
     setenv("DWM_RESTART", "1", 1);
     XCloseDisplay(dpy);
-    // Store the monitor's current tag in the environment variable DWM_TAG_%d
-    {
-      char buf[32];
-      for (m = mons; m; m = m->next) {
-        snprintf(buf, sizeof(buf), "DWM_TAG_%d", m->num);
-        char val[8];
-        snprintf(val, sizeof(val), "%u", m->tagset[m->seltags]);
-        setenv(buf, val, 1);
-      }
-    }
+    persistenvtags();
     execvp(argv[0], argv);
     die("dwm: execvp %s:", argv[0]);
   }

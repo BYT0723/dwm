@@ -24,14 +24,19 @@ else
 fi
 
 # 3. commit path must jump tags/monitors, revive hidden clients and focus
-switcherblock="$(sed -n '/Window switcher {{{/,/Window switcher }}}/p' dwm.c)"
-for sym in setcurrentmon showwin focus restack managedon; do
-  if printf '%s' "$switcherblock" | grep -q "$sym"; then
-    info "switcher references $sym"
+activateblock="$(sed -n '/^static int activateclient(/,/^}/p' dwm.c)"
+for sym in managedon setcurrentmon tagindex view showwin focus restack; do
+  if printf '%s' "$activateblock" | grep -q "$sym"; then
+    info "client activation references $sym"
   else
-    err "switcher code must reference $sym (commit path)"
+    err "activateclient must reference $sym (commit path)"
   fi
 done
+if sed -n '/^static void switchercommit(/,/^}/p' dwm.c | grep -q 'activateclient'; then
+  info "switchercommit uses the shared activation helper"
+else
+  err "switchercommit must call activateclient()"
+fi
 
 # 4. the overlay window follows the toolwin pattern, not the bar
 if grep -q "switchwin" dwm.c && grep -q "switchdrw" dwm.c; then
