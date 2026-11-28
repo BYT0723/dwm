@@ -1,11 +1,11 @@
 #!/bin/sh
 # Regression check for the tab icon stroke: the current window's icon must
-# carry a 1px halo in the tab scheme's foreground, and the halo must follow
-# focus. Two xterms get solid green/red .desktop icons; the bar is captured
-# after each focus change, the green and red icon boxes are located with
-# ImageMagick, each box is grown by 2px and the near-white pixels in it
-# counted: only the focused icon's box has a ring, and the ring flips with
-# Mod+j.
+# carry a 1px halo, and the halo must follow focus. Two xterms get solid
+# green/red .desktop icons; the bar is captured after each focus change, the
+# green and red icon boxes are located with ImageMagick, each box is grown by
+# 2px and the mid-tone pixels in it counted: only the focused icon's box has
+# a ring, the ring flips with Mod+j, and no ring pixel is scheme-foreground
+# white because tab_icon_stroke_mix softens it toward the pill background.
 #
 # Needs Xvfb, xterm, xdotool, xwininfo, xwd and ImageMagick (convert).
 # Run: ./tests/tab-icon-stroke-check.sh [display]
@@ -89,8 +89,8 @@ bbox() {
   convert "$1" -fx "$2" -format '%@' info: 2>/dev/null
 }
 
-# count near-white (= SchemeTabIcons foreground) pixels in the box grown by 2px
-ring() {
+# count pixels matching an fx expression in the box grown by 2px
+ringpix() {
   t_box=$2
   t_w=${t_box%%x*}
   t_rest=${t_box#*x}
@@ -104,10 +104,15 @@ ring() {
   [ "$t_cy" -lt 0 ] && t_cy=0
   convert "$1" -crop "$((t_w + 4))x$((t_h + 4))+$t_cx+$t_cy" +repage \
     "$WORK/.ring.png" 2>/dev/null || true
-  convert "$WORK/.ring.png" -fx '(r>0.8 && g>0.8 && b>0.7) ? 1 : 0' \
-    -format '%[fx:mean*w*h]' info: 2>/dev/null |
+  convert "$WORK/.ring.png" -fx "$3" -format '%[fx:mean*w*h]' info: 2>/dev/null |
     awk '{ printf "%d", $1 + 0.5 }'
 }
+
+# the softened halo: a mid-tone, not the near-white SchemeTabIcons foreground
+halo_fx='(r>0.35 && r<0.85 && g>0.4 && g<0.85 && b>0.4 && b<0.85) ? 1 : 0'
+white_fx='(r>0.8 && g>0.8 && b>0.7) ? 1 : 0'
+ring() { ringpix "$1" "$2" "$halo_fx"; }
+white() { ringpix "$1" "$2" "$white_fx"; }
 
 green='(g>0.85 && r<0.2 && b<0.2) ? 1 : 0'
 red='(r>0.85 && g<0.2 && b<0.2) ? 1 : 0'
@@ -121,6 +126,11 @@ case "$gb" in ''|*x0+*|0x*) fail "green tab icon not found (bbox '$gb')" ;; esac
 case "$rb" in ''|*x0+*|0x*) fail "red tab icon not found (bbox '$rb')" ;; esac
 g1=$(ring "$WORK/bar-first.png" "$gb")
 r1=$(ring "$WORK/bar-first.png" "$rb")
+gw1=$(white "$WORK/bar-first.png" "$gb")
+rw1=$(white "$WORK/bar-first.png" "$rb")
+if [ "${gw1:-1}" -ge 5 ] || [ "${rw1:-1}" -ge 5 ]; then
+  fail "halo is still near-white (green=$gw1 red=$rw1); mix not applied"
+fi
 if [ "${g1:-0}" -ge 30 ] && [ "${r1:-0}" -lt 5 ]; then
   echo "PASS: green icon stroked, red icon plain (green=$g1 red=$r1)"
 elif [ "${r1:-0}" -ge 30 ] && [ "${g1:-0}" -lt 5 ]; then
@@ -137,6 +147,11 @@ snap "$WORK/bar-second.png"
 [ -s "$WORK/bar-second.png" ] || fail "could not capture the bar after the focus change"
 g2=$(ring "$WORK/bar-second.png" "$gb")
 r2=$(ring "$WORK/bar-second.png" "$rb")
+gw2=$(white "$WORK/bar-second.png" "$gb")
+rw2=$(white "$WORK/bar-second.png" "$rb")
+if [ "${gw2:-1}" -ge 5 ] || [ "${rw2:-1}" -ge 5 ]; then
+  fail "halo is still near-white after focus change (green=$gw2 red=$rw2)"
+fi
 if [ "${g2:-0}" -ge 30 ] && [ "${r2:-0}" -lt 5 ]; then
   echo "PASS: stroke followed focus to the green icon (green=$g2 red=$r2)"
 elif [ "${r2:-0}" -ge 30 ] && [ "${g2:-0}" -lt 5 ]; then

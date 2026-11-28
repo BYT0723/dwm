@@ -26,6 +26,7 @@ is missing from this index.
 | [SPEC-show-desktop-hold.md](SPEC-show-desktop-hold.md) | implemented | Hold `Mod+Shift+d` to hide every visible client and restore on release; shared with the tags-pill peek. |
 | [SPEC-systray-merge.md](SPEC-systray-merge.md) | implemented | Merges the systray into the bar window in `BarModeFlat` (24-bit child, real X border). |
 | [SPEC-tab-icon-stroke.md](SPEC-tab-icon-stroke.md) | implemented | The current window's tab icon gets a 1px alpha-halo stroke; `tab_mark` picks the stroke, the dots (`tab_dot`) or nothing. |
+| [SPEC-tab-icon-stroke-soft.md](SPEC-tab-icon-stroke-soft.md) | implemented | `tab_icon_stroke_mix` blends the halo halfway to the pill background so the 1px outline no longer glares. |
 | [SPEC-tags-pill-dots.md](SPEC-tags-pill-dots.md) | implemented | Compact tags pill: selected tag on the left, status dots on the right. |
 | [SPEC-tags-pill-empty-dot.md](SPEC-tags-pill-empty-dot.md) | implemented | Empty tags use a tiny solid dot (`tag_empty_dot_radius`) instead of a hollow ring. |
 | [SPEC-tags-pill-showdesktop.md](SPEC-tags-pill-showdesktop.md) | implemented | Press-hold the tags-pill left segment to peek at the desktop. |

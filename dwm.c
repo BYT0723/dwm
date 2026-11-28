@@ -3051,7 +3051,7 @@ static void tabpaint(Monitor *m, int x, int w, Client *c) {
       drw_text(drw, cxx, 0, contentw, bh, cx + iw + ICONSPACING, text, 0, 0);
       if (scm == SchemeSel && tab_mark == TabMarkStroke)
         drw_icon_stroke(drw, cxx + cx, (bh - (int)ih) / 2, iw, ih, ic,
-                        (int)tab_icon_stroke);
+                        (int)tab_icon_stroke, 100); /* raw fg on a pill */
       drw_pic(drw, cxx + cx, (bh - (int)ih) / 2, iw, ih, ic);
     } else {
       cx = MAX(minpad, (contentw - tw) / 2);
@@ -3142,7 +3142,8 @@ static void tabdraw(Monitor *m, int x0, const TabCell *cells, int ncells) {
       int ix = cx + ((int)cells[i].w - (int)iw) / 2;
 
       if (scm == SchemeSel && tab_mark == TabMarkStroke)
-        drw_icon_stroke(drw, ix, top, iw, ih, ic, (int)tab_icon_stroke);
+        drw_icon_stroke(drw, ix, top, iw, ih, ic, (int)tab_icon_stroke,
+                        tab_icon_stroke_mix);
       drw_pic(drw, ix, top, iw, ih, ic);
     }
     /* the gap after a cell belongs to it, so clicks tile the pill */

@@ -821,12 +821,27 @@ void drw_pic(Drw *drw, int x, int y, unsigned int w, unsigned int h,
                    y, w, h);
 }
 
+/* Blend fg toward bg: mix percent of fg, the rest of bg, rounded per channel. */
+static unsigned long stroke_blend(unsigned long fg, unsigned long bg,
+                                  unsigned int mix) {
+  unsigned int m = mix > 100 ? 100 : mix;
+  unsigned int r, g, b;
+
+  r = (((fg >> 16) & 0xff) * m + ((bg >> 16) & 0xff) * (100 - m) + 50) / 100;
+  g = (((fg >> 8) & 0xff) * m + ((bg >> 8) & 0xff) * (100 - m) + 50) / 100;
+  b = ((fg & 0xff) * m + (bg & 0xff) * (100 - m) + 50) / 100;
+  return (r << 16) | (g << 8) | b;
+}
+
 /* Solid source for icon strokes: one cached picture, refilled on colour change.
  * A solid fill repeats over any rectangle, so the source coordinates are
- * unused. */
-static Picture stroke_source(Drw *drw, unsigned long p) {
+ * unused. mix pulls the foreground toward the background; the blended pixel
+ * is the cache key, so a scheme or mix change rebuilds it. */
+static Picture stroke_source(Drw *drw, unsigned long fg, unsigned long bg,
+                             unsigned int mix) {
   static Picture pic;
   static unsigned long cached;
+  unsigned long p = stroke_blend(fg, bg, mix);
 
   p = (p & 0x00ffffffU) | 0xff000000U; /* outlines never fade with the scheme */
   if (!pic || cached != p) {
@@ -845,13 +860,14 @@ static Picture stroke_source(Drw *drw, unsigned long p) {
  * picture's transform and filter, so the halo lines up with drw_pic() pixel for
  * pixel. */
 void drw_icon_stroke(Drw *drw, int x, int y, unsigned int w, unsigned int h,
-                     Picture mask, int r) {
+                     Picture mask, int r, unsigned int mix) {
   Picture src;
   int dx, dy;
 
   if (!drw || !drw->scheme || !mask || r <= 0)
     return;
-  src = stroke_source(drw, drw->scheme[ColFg].pixel);
+  src = stroke_source(drw, drw->scheme[ColFg].pixel,
+                      drw->scheme[ColBg].pixel, mix);
   for (dy = -r; dy <= r; dy++)
     for (dx = -r; dx <= r; dx++)
       if (dx || dy)
