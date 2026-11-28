@@ -20,35 +20,15 @@ command -v xterm >/dev/null || { echo "SKIP: xterm not installed"; exit 0; }
 command -v xdotool >/dev/null || { echo "SKIP: xdotool not installed"; exit 0; }
 [ -x "$BIN" ] || { echo "FAIL: $BIN missing; build dwm first"; exit 1; }
 
-WORK=$(mktemp -d /tmp/opencode/dwm-slot-budget.XXXXXX)
-export HOME="$WORK/home"
-export XDG_DATA_HOME="$WORK/xdg"
-mkdir -p "$HOME/.dwm" "$XDG_DATA_HOME"
-export DISPLAY="$DISP"
-unset XDG_RUNTIME_DIR || true
-
-XPIDS=
-cleanup() {
-  [ -n "${DWMPID:-}" ] && kill "$DWMPID" 2>/dev/null || true
-  [ -n "${XPID:-}" ] && kill "$XPID" 2>/dev/null || true
-  for p in $XPIDS; do
-    kill "$p" 2>/dev/null || true
-  done
-}
-trap cleanup EXIT INT TERM
+T_SCREEN=1280x1024x24
+T_DWM_DEATH_MSG="FAIL: dwm did not start"
+. "$ROOT/tests/lib.sh"
+t_init dwm-slot-budget "$DISP"
 
 printf '#!/bin/sh\necho "$1" >>%s/click.log\n' "$WORK" >"$HOME/.dwm/dwm-statuscmd.sh"
 chmod +x "$HOME/.dwm/dwm-statuscmd.sh"
 
-Xvfb "$DISP" -screen 0 1280x1024x24 >"$WORK/xvfb.log" 2>&1 &
-XPID=$!
-sleep 1
-"$BIN" >"$WORK/dwm.log" 2>&1 &
-DWMPID=$!
-sleep 1.2
-kill -0 "$DWMPID" 2>/dev/null || {
-  echo "FAIL: dwm did not start"; cat "$WORK/dwm.log"; exit 1
-}
+t_start_dwm
 
 # one visible block per id the zones draw; text only, the geometry is what
 # matters here (the last id in bar_right is the battery)
@@ -82,7 +62,6 @@ sleep 0.4
 i=0
 while [ "$i" -lt 24 ]; do
   xterm -e sleep 641 >/dev/null 2>&1 &
-  XPIDS="$XPIDS $!"
   i=$((i + 1))
 done
 sleep 2

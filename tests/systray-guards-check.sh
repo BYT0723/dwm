@@ -21,26 +21,14 @@ command -v xdotool >/dev/null || { echo "SKIP: xdotool not installed"; exit 0; }
 command -v cc >/dev/null || { echo "SKIP: cc not installed"; exit 0; }
 [ -x "$BIN" ] || { echo "FAIL: $BIN missing; build dwm first"; exit 1; }
 
-WORK=$(mktemp -d /tmp/opencode/dwm-systray-guards.XXXXXX)
-export HOME="$WORK/home"
-export XDG_DATA_HOME="$WORK/xdg"
-mkdir -p "$HOME/.dwm" "$XDG_DATA_HOME"
-export DISPLAY="$DISP"
-unset XDG_RUNTIME_DIR || true
-
-cleanup() {
-  [ -n "${DWMPID:-}" ] && kill "$DWMPID" 2>/dev/null || true
-  [ -n "${PROBEPID:-}" ] && kill "$PROBEPID" 2>/dev/null || true
-  [ -n "${XPID:-}" ] && kill "$XPID" 2>/dev/null || true
-}
-trap cleanup EXIT INT TERM
+T_SCREEN=1280x1024x24
+. "$ROOT/tests/lib.sh"
+t_init dwm-systray-guards "$DISP"
 
 cc -O1 -o "$WORK/probe" "$ROOT/tests/systray-dock-probe.c" -lX11 ||
   { echo "FAIL: cannot build the dock probe"; exit 1; }
 
-Xvfb "$DISP" -screen 0 1280x1024x24 >"$WORK/xvfb.log" 2>&1 &
-XPID=$!
-sleep 1
+t_start_xvfb
 
 fail=0
 start_dwm() {

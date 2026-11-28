@@ -20,15 +20,10 @@ set -eu
 DISPLAY_NUM=${1:-:97}
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 BIN=$ROOT/dwm
-WORK=$(mktemp -d /tmp/opencode/dwm-smoke.XXXXXX)
-
-cleanup() {
-  [ -n "${DWMPID:-}" ] && kill "$DWMPID" 2>/dev/null || true
-  [ -n "${XPID:-}" ] && kill "$XPID" 2>/dev/null || true
-  [ -n "${XT1:-}" ] && kill "$XT1" 2>/dev/null || true
-  [ -n "${XT2:-}" ] && kill "$XT2" 2>/dev/null || true
-}
-trap cleanup EXIT INT TERM
+T_SCREEN=1280x64x24
+T_ICON=1
+. "$ROOT/tests/lib.sh"
+t_init dwm-smoke "$DISPLAY_NUM"
 
 # screenshot the root window, cropped to $2 (WxH+X+Y); $3 is an optional integer
 # scale percent. Output goes to $1.
@@ -53,34 +48,15 @@ ae() {
   esac
 }
 
-# throwaway HOME + XDG dirs: no ~/.dwm, no ~/.local/share/dwm => no autostart
-export HOME="$WORK/home"
-export XDG_DATA_HOME="$WORK/xdg"
-mkdir -p "$HOME/.dwm" "$XDG_DATA_HOME"
-export DISPLAY="$DISPLAY_NUM"
-unset XDG_RUNTIME_DIR || true
-
-# the tab icon fallback the config points at
-[ -f "$ROOT/icons/tab-fallback.png" ] &&
-  cp "$ROOT/icons/tab-fallback.png" "$HOME/.dwm/tab-fallback.png"
-
-Xvfb "$DISPLAY_NUM" -screen 0 1280x64x24 >"$WORK/xvfb.log" 2>&1 &
-XPID=$!
-sleep 1
-
 # status fixture: block ids, one pill per pane, plus a portrait cut
 FIXTURE=$(printf '\x01 date-1234 \x02 bat-80%% \x07 mem-1.2G \x06 disk-40G \x09 weather \x7f\x01 late')
-xsetroot -name "$FIXTURE" 2>/dev/null || true
 
-"$BIN" >"$WORK/dwm.log" 2>&1 &
-DWMPID=$!
-sleep 1.5
+# the status strip reads the root window name at startup
+t_xvfb_ready() {
+  xsetroot -name "$FIXTURE" 2>/dev/null || true
+}
+t_start_dwm
 
-if ! kill -0 "$DWMPID" 2>/dev/null; then
-  echo "FAIL: dwm exited"
-  cat "$WORK/dwm.log"
-  exit 1
-fi
 echo "PASS: dwm running on $DISPLAY_NUM"
 
 # two clients => the tab row has something to lay out (xterm has no icon, so

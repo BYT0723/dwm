@@ -5,18 +5,10 @@
 set -eu
 DISPLAY_NUM=${1:-:92}
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-WORK=$(mktemp -d /tmp/opencode/cursor-theme.XXXXXX)
-cleanup() {
-  [ -n "${XPID:-}" ] && kill "$XPID" 2>/dev/null || true
-}
-trap cleanup EXIT INT TERM
-export HOME="$WORK/home"
-mkdir -p "$HOME"
-export DISPLAY="$DISPLAY_NUM"
-unset XDG_RUNTIME_DIR || true
-Xvfb "$DISPLAY_NUM" -screen 0 1280x800x24 >"$WORK/xvfb.log" 2>&1 &
-XPID=$!
-sleep 1
+T_SCREEN=1280x800x24
+. "$ROOT/tests/lib.sh"
+t_init cursor-theme "$DISPLAY_NUM"
+t_start_xvfb
 cat >"$WORK/probe.c" <<'EOF'
 #include <X11/Xcursor/Xcursor.h>
 #include <X11/Xlib.h>

@@ -5,30 +5,13 @@ set -eu
 DISPLAY_NUM=${1:-:96}
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 BIN=$ROOT/dwm
-WORK=$(mktemp -d /tmp/opencode/close-window.XXXXXX)
 SW=1280
 SH=800
-cleanup() {
-  [ -n "${DWMPID:-}" ] && kill "$DWMPID" 2>/dev/null || true
-  [ -n "${XPID:-}" ] && kill "$XPID" 2>/dev/null || true
-  [ -n "${XT1:-}" ] && kill "$XT1" 2>/dev/null || true
-  [ -n "${XT2:-}" ] && kill "$XT2" 2>/dev/null || true
-  [ -n "${XT3:-}" ] && kill "$XT3" 2>/dev/null || true
-}
-trap cleanup EXIT INT TERM
-export HOME="$WORK/home"
-export XDG_DATA_HOME="$WORK/xdg"
-mkdir -p "$HOME/.dwm" "$XDG_DATA_HOME"
-export DISPLAY="$DISPLAY_NUM"
-unset XDG_RUNTIME_DIR || true
-[ -f "$ROOT/icons/tab-fallback.png" ] && cp "$ROOT/icons/tab-fallback.png" "$HOME/.dwm/tab-fallback.png"
-Xvfb "$DISPLAY_NUM" -screen 0 ${SW}x${SH}x24 >"$WORK/xvfb.log" 2>&1 &
-XPID=$!
-sleep 1
-"$BIN" >"$WORK/dwm.log" 2>&1 &
-DWMPID=$!
-sleep 1.5
-if ! kill -0 "$DWMPID" 2>/dev/null; then echo "FAIL: dwm exited"; cat "$WORK/dwm.log"; exit 1; fi
+T_SCREEN=${SW}x${SH}x24
+T_ICON=1
+. "$ROOT/tests/lib.sh"
+t_init close-window "$DISPLAY_NUM"
+t_start_dwm
 if xprop -root _NET_SUPPORTED 2>/dev/null | grep -q _NET_CLOSE_WINDOW; then
   echo "PASS: _NET_SUPPORTED advertises _NET_CLOSE_WINDOW"
 else
@@ -36,17 +19,8 @@ else
 fi
 xterm -class mpv -geometry 80x24+100+100 -T close-victim >/dev/null 2>&1 & XT1=$!
 xterm -class mpv -geometry 80x24+600+100 -T close-survivor >/dev/null 2>&1 & XT2=$!
-waitwid() {
-  i=0
-  while [ "$i" -lt 20 ]; do
-    w=$(xdotool search --name "^$1$" 2>/dev/null | head -n 1 || true)
-    if [ -n "$w" ]; then printf '%s' "$w"; return 0; fi
-    sleep 0.5; i=$((i+1))
-  done
-  return 1
-}
-wid1=$(waitwid close-victim) || { echo "FAIL: victim never mapped"; exit 1; }
-wid2=$(waitwid close-survivor) || { echo "FAIL: survivor never mapped"; exit 1; }
+wid1=$(t_wait_win close-victim) || { echo "FAIL: victim never mapped"; exit 1; }
+wid2=$(t_wait_win close-survivor) || { echo "FAIL: survivor never mapped"; exit 1; }
 sleep 0.5
 python3 - <<PY
 from Xlib import X, display
@@ -95,7 +69,7 @@ if [ -z "$hidexk" ]; then
 fi
 echo "INFO: hiding with key $hidekey"
 xterm -class mpv -geometry 80x24+800+100 -T close-hidden >/dev/null 2>&1 & XT3=$!
-wid3=$(waitwid close-hidden) || { echo "FAIL: hidden victim never mapped"; exit 1; }
+wid3=$(t_wait_win close-hidden) || { echo "FAIL: hidden victim never mapped"; exit 1; }
 sleep 0.5
 xdotool windowactivate "$wid3" 2>/dev/null || true
 sleep 0.5

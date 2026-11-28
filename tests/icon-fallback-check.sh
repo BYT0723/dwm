@@ -24,33 +24,22 @@ set -eu
 DISPLAY_NUM=${1:-:98}
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 BIN=$ROOT/dwm
-WORK=$(mktemp -d /tmp/opencode/dwm-icon.XXXXXX)
-
-cleanup() {
-  [ -n "${XT:-}" ] && kill "$XT" 2>/dev/null || true
-  [ -n "${XT2:-}" ] && kill "$XT2" 2>/dev/null || true
-  [ -n "${HINT:-}" ] && kill "$HINT" 2>/dev/null || true
-  [ -n "${DWMPID:-}" ] && kill "$DWMPID" 2>/dev/null || true
-  [ -n "${XPID:-}" ] && kill "$XPID" 2>/dev/null || true
-}
-trap cleanup EXIT INT TERM
 
 fail() {
   echo "FAIL: $*"
   exit 1
 }
 
-export HOME="$WORK/home"
-export XDG_DATA_HOME="$WORK/xdg"
+T_SCREEN=1280x200x24
+T_XVFB_ARGS=-noreset
+T_ICON=1
+. "$ROOT/tests/lib.sh"
+t_init dwm-icon "$DISPLAY_NUM"
+
 export XDG_DATA_DIRS="$WORK/sysxdg"
-mkdir -p "$HOME/.dwm" "$HOME/.config/gtk-3.0" "$XDG_DATA_HOME/applications" \
+mkdir -p "$HOME/.config/gtk-3.0" "$XDG_DATA_HOME/applications" \
   "$XDG_DATA_HOME/icons/TestTheme/48x48/apps" \
   "$XDG_DATA_HOME/icons/XSTheme/48x48/apps" "$XDG_DATA_DIRS/applications"
-export DISPLAY="$DISPLAY_NUM"
-unset XDG_RUNTIME_DIR || true
-
-[ -f "$ROOT/icons/tab-fallback.png" ] &&
-  cp "$ROOT/icons/tab-fallback.png" "$HOME/.dwm/tab-fallback.png"
 
 # a local red icon and a system blue one; the local entry must win
 convert -size 64x64 xc:'#ff0000' "$WORK/red.png" 2>/dev/null ||
@@ -118,17 +107,12 @@ cc -O2 -Wall -o "$WORK/wmhints-client" "$ROOT/tests/wmhints-icon-client.c" \
 
 # -noreset keeps the root XSettings property after xsettings-set exits; a
 # server reset on the last client would wipe it before dwm starts
-Xvfb "$DISPLAY_NUM" -noreset -screen 0 1280x200x24 >"$WORK/xvfb.log" 2>&1 &
-XPID=$!
-sleep 1
-
-"$WORK/xsettings-set" XSTheme || fail "could not set the XSettings property"
-sleep 0.2
-
-"$BIN" >"$WORK/dwm.log" 2>&1 &
-DWMPID=$!
-sleep 1.5
-kill -0 "$DWMPID" 2>/dev/null || fail "dwm exited (see $WORK/dwm.log)"
+t_xvfb_ready() {
+  "$WORK/xsettings-set" XSTheme || fail "could not set the XSettings property"
+  sleep 0.2
+}
+T_DWM_DEATH_MSG="FAIL: dwm exited (see $WORK/dwm.log)"
+t_start_dwm
 
 xterm -class testapp -name testapp -geometry 40x10+0+120 >/dev/null 2>&1 &
 XT=$!
@@ -136,21 +120,9 @@ xterm -class noapp -name noapp -geometry 40x10+300+120 >/dev/null 2>&1 &
 XT2=$!
 "$WORK/wmhints-client" late >/dev/null 2>&1 &
 HINT=$!
-wid=""
-wid2=""
-wid3=""
-i=0
-while [ "$i" -lt 30 ]; do
-  wid=$(xdotool search --class '^testapp$' 2>/dev/null | head -n 1)
-  wid2=$(xdotool search --class '^noapp$' 2>/dev/null | head -n 1)
-  wid3=$(xdotool search --class '^hintapp$' 2>/dev/null | head -n 1)
-  [ -n "${wid:-}" ] && [ -n "${wid2:-}" ] && [ -n "${wid3:-}" ] && break
-  i=$((i + 1))
-  sleep 0.1
-done
-[ -n "${wid:-}" ] || fail "testapp xterm never appeared"
-[ -n "${wid2:-}" ] || fail "noapp xterm never appeared"
-[ -n "${wid3:-}" ] || fail "wmhints client never appeared"
+wid=$(t_wait_win testapp 30 0.1) || fail "testapp xterm never appeared"
+wid2=$(t_wait_win noapp 30 0.1) || fail "noapp xterm never appeared"
+wid3=$(t_wait_win hintapp 30 0.1) || fail "wmhints client never appeared"
 sleep 0.5
 
 snap "$WORK/bar-initial.png"

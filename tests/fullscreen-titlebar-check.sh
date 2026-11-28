@@ -14,58 +14,19 @@ set -eu
 DISPLAY_NUM=${1:-:95}
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 BIN=$ROOT/dwm
-WORK=$(mktemp -d /tmp/opencode/fullscreen-titlebar.XXXXXX)
 SW=1280
 SH=800
-
-cleanup() {
-  [ -n "${DWMPID:-}" ] && kill "$DWMPID" 2>/dev/null || true
-  [ -n "${XPID:-}" ] && kill "$XPID" 2>/dev/null || true
-  [ -n "${XT1:-}" ] && kill "$XT1" 2>/dev/null || true
-  [ -n "${XT2:-}" ] && kill "$XT2" 2>/dev/null || true
-}
-trap cleanup EXIT INT TERM
-
-export HOME="$WORK/home"
-export XDG_DATA_HOME="$WORK/xdg"
-mkdir -p "$HOME/.dwm" "$XDG_DATA_HOME"
-export DISPLAY="$DISPLAY_NUM"
-unset XDG_RUNTIME_DIR || true
-[ -f "$ROOT/icons/tab-fallback.png" ] &&
-  cp "$ROOT/icons/tab-fallback.png" "$HOME/.dwm/tab-fallback.png"
-
-Xvfb "$DISPLAY_NUM" -screen 0 ${SW}x${SH}x24 >"$WORK/xvfb.log" 2>&1 &
-XPID=$!
-sleep 1
-"$BIN" >"$WORK/dwm.log" 2>&1 &
-DWMPID=$!
-sleep 1.5
-if ! kill -0 "$DWMPID" 2>/dev/null; then
-  echo "FAIL: dwm exited"
-  cat "$WORK/dwm.log"
-  exit 1
-fi
+T_SCREEN=${SW}x${SH}x24
+T_ICON=1
+. "$ROOT/tests/lib.sh"
+t_init fullscreen-titlebar "$DISPLAY_NUM"
+t_start_dwm
 
 # knobs from the config the binary was built with
 title_show=$(sed -n 's/^static\( const\)* *int *title_show *= *\([0-9][0-9]*\).*/\2/p' "$ROOT/config.h" | head -n 1)
 title_show=${title_show:-1}
 title_hide_fs=$(sed -n 's/^static const *int *title_hide_fullscreen *= *\([0-9][0-9]*\).*/\1/p' "$ROOT/config.h" | head -n 1)
 title_hide_fs=${title_hide_fs:-1}
-
-# wait up to ~10s for a client window with the given title
-waitwid() {
-  i=0
-  while [ "$i" -lt 20 ]; do
-    wid=$(xdotool search --name "^$1$" 2>/dev/null | head -n 1)
-    if [ -n "$wid" ]; then
-      printf '%s' "$wid"
-      return 0
-    fi
-    sleep 0.5
-    i=$((i + 1))
-  done
-  return 1
-}
 
 # client geometry: "absx absy w h rely" (rely = offset inside the frame)
 cgeom() {
@@ -109,9 +70,9 @@ check_eq() { # $1=label $2=got $3=want
 # two tiled clients, so maximize visibly changes the focused one's width
 # (with a single client tile-master and monocle-with-gaps coincide)
 xterm -class xterm -T fstitle-a >/dev/null 2>&1 & XT1=$!
-waitwid fstitle-a >/dev/null || { echo "FAIL: first client never mapped"; exit 1; }
+t_wait_win fstitle-a >/dev/null || { echo "FAIL: first client never mapped"; exit 1; }
 xterm -class xterm -T fstitle-b >/dev/null 2>&1 & XT2=$!
-wid=$(waitwid fstitle-b) || { echo "FAIL: second client never mapped"; exit 1; }
+wid=$(t_wait_win fstitle-b) || { echo "FAIL: second client never mapped"; exit 1; }
 
 # 1. tile: titlebar visible iff title_show
 set -- $(settlegeom "$wid")

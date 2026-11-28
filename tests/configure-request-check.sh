@@ -14,33 +14,12 @@ set -eu
 DISPLAY_NUM=${1:-:98}
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 BIN=$ROOT/dwm
-WORK=$(mktemp -d /tmp/opencode/configure-request.XXXXXX)
 SW=1280
 SH=800
-
-cleanup() {
-  [ -n "${DWMPID:-}" ] && kill "$DWMPID" 2>/dev/null || true
-  [ -n "${XPID:-}" ] && kill "$XPID" 2>/dev/null || true
-}
-trap cleanup EXIT INT TERM
-
-export HOME="$WORK/home"
-export XDG_DATA_HOME="$WORK/xdg"
-mkdir -p "$HOME/.dwm" "$XDG_DATA_HOME"
-export DISPLAY="$DISPLAY_NUM"
-unset XDG_RUNTIME_DIR || true
-
-Xvfb "$DISPLAY_NUM" -screen 0 ${SW}x${SH}x24 >"$WORK/xvfb.log" 2>&1 &
-XPID=$!
-sleep 1
-"$BIN" >"$WORK/dwm.log" 2>&1 &
-DWMPID=$!
-sleep 1.5
-if ! kill -0 "$DWMPID" 2>/dev/null; then
-  echo "FAIL: dwm exited"
-  cat "$WORK/dwm.log"
-  exit 1
-fi
+T_SCREEN=${SW}x${SH}x24
+. "$ROOT/tests/lib.sh"
+t_init configure-request "$DISPLAY_NUM"
+t_start_dwm
 
 python3 - <<'PY'
 import sys

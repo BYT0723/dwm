@@ -15,59 +15,18 @@ set -eu
 DISPLAY_NUM=${1:-:96}
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 BIN=$ROOT/dwm
-WORK=$(mktemp -d /tmp/opencode/floating-center.XXXXXX)
 SW=1280
 SH=800
-
-cleanup() {
-  [ -n "${DWMPID:-}" ] && kill "$DWMPID" 2>/dev/null || true
-  [ -n "${XPID:-}" ] && kill "$XPID" 2>/dev/null || true
-  [ -n "${XT1:-}" ] && kill "$XT1" 2>/dev/null || true
-  [ -n "${XT2:-}" ] && kill "$XT2" 2>/dev/null || true
-  [ -n "${XT3:-}" ] && kill "$XT3" 2>/dev/null || true
-  [ -n "${XT4:-}" ] && kill "$XT4" 2>/dev/null || true
-}
-trap cleanup EXIT INT TERM
-
-export HOME="$WORK/home"
-export XDG_DATA_HOME="$WORK/xdg"
-mkdir -p "$HOME/.dwm" "$XDG_DATA_HOME"
-export DISPLAY="$DISPLAY_NUM"
-unset XDG_RUNTIME_DIR || true
-[ -f "$ROOT/icons/tab-fallback.png" ] &&
-  cp "$ROOT/icons/tab-fallback.png" "$HOME/.dwm/tab-fallback.png"
-
-Xvfb "$DISPLAY_NUM" -screen 0 ${SW}x${SH}x24 >"$WORK/xvfb.log" 2>&1 &
-XPID=$!
-sleep 1
-"$BIN" >"$WORK/dwm.log" 2>&1 &
-DWMPID=$!
-sleep 1.5
-if ! kill -0 "$DWMPID" 2>/dev/null; then
-  echo "FAIL: dwm exited"
-  cat "$WORK/dwm.log"
-  exit 1
-fi
+T_SCREEN=${SW}x${SH}x24
+T_ICON=1
+. "$ROOT/tests/lib.sh"
+t_init floating-center "$DISPLAY_NUM"
+t_start_dwm
 
 # frame border width, from the config the binary was built with (the mpv
 # rule leaves bw at the default)
 bw=$(sed -n 's/^static const unsigned int borderpx *= *\([0-9][0-9]*\).*/\1/p' "$ROOT/config.h")
 bw=${bw:-0}
-
-# wait up to ~10s for a client window with the given title
-waitwid() {
-  i=0
-  while [ "$i" -lt 20 ]; do
-    wid=$(xdotool search --name "^$1$" 2>/dev/null | head -n 1)
-    if [ -n "$wid" ]; then
-      printf '%s' "$wid"
-      return 0
-    fi
-    sleep 0.5
-    i=$((i + 1))
-  done
-  return 1
-}
 
 # client geometry: "absx absy w h relx rely"
 cgeom() {
@@ -103,7 +62,7 @@ fail=0
 
 # case 1: no position requested -> client area centred on the monitor
 xterm -class mpv -geometry 80x24 -T fc-edge >/dev/null 2>&1 & XT1=$!
-wid1=$(waitwid fc-edge) || { echo "FAIL: edge client never mapped"; exit 1; }
+wid1=$(t_wait_win fc-edge) || { echo "FAIL: edge client never mapped"; exit 1; }
 set -- $(settlegeom "$wid1")
 cx=$(($1 + $3 / 2))
 cy=$(($2 + $4 / 2))
@@ -119,7 +78,7 @@ fi
 
 # case 2: explicit position -> client area exactly where asked (+ frame border)
 xterm -class mpv -geometry 80x24+100+100 -T fc-explicit >/dev/null 2>&1 & XT2=$!
-wid2=$(waitwid fc-explicit) || { echo "FAIL: explicit client never mapped"; exit 1; }
+wid2=$(t_wait_win fc-explicit) || { echo "FAIL: explicit client never mapped"; exit 1; }
 set -- $(settlegeom "$wid2")
 if [ "$1" -eq $((100 + bw)) ] && [ "$2" -eq $((100 + bw)) ]; then
   echo "PASS: explicit request keeps the client area at +100+100 (abs $1,$2, frame border $bw)"
@@ -132,7 +91,7 @@ fi
 # display while opening on one monitor) -> clamped into the monitor, then
 # centred like an edge request instead of sticking to the corner
 xterm -class mpv -geometry 80x24+2300+780 -T fc-clamped >/dev/null 2>&1 & XT3=$!
-wid3=$(waitwid fc-clamped) || { echo "FAIL: clamped client never mapped"; exit 1; }
+wid3=$(t_wait_win fc-clamped) || { echo "FAIL: clamped client never mapped"; exit 1; }
 set -- $(settlegeom "$wid3")
 cx=$(($1 + $3 / 2))
 cy=$(($2 + $4 / 2))
@@ -147,7 +106,7 @@ fi
 # case 4: oversized request -> frame scaled down proportionally to fit the
 # monitor (outer geometry = client + title offset + frame border both sides)
 xterm -class mpv -geometry 300x90+0+0 -T fc-huge >/dev/null 2>&1 & XT4=$!
-wid4=$(waitwid fc-huge) || { echo "FAIL: huge client never mapped"; exit 1; }
+wid4=$(t_wait_win fc-huge) || { echo "FAIL: huge client never mapped"; exit 1; }
 set -- $(settlegeom "$wid4")
 outerw=$(($3 + 2 * bw))
 outerh=$(($4 + $6 + 2 * bw))

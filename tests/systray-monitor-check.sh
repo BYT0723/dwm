@@ -18,16 +18,11 @@ set -eu
 DISPLAY_NUM=${1:-:93}
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 BIN=${BIN:-$ROOT/dwm}
-WORK=$(mktemp -d /tmp/opencode/systray-monitor.XXXXXX)
 SW=1280
 SH=800
+T_SCREEN=${SW}x${SH}x24
+T_ICON=1
 TRAY_Y=500
-
-cleanup() {
-  [ -n "${DWMPID:-}" ] && kill "$DWMPID" 2>/dev/null || true
-  [ -n "${XPID:-}" ] && kill "$XPID" 2>/dev/null || true
-}
-trap cleanup EXIT INT TERM
 
 # knobs from the config the binary was built with
 pinning=$(sed -n 's/^static const *unsigned int *tray_pinning *= *\([0-9][0-9]*\).*/\1/p' "$ROOT/config.h" | head -n 1)
@@ -46,6 +41,9 @@ else
   tray_idx=1
 fi
 other_idx=$((1 - tray_idx))
+
+. "$ROOT/tests/lib.sh"
+t_init systray-monitor "$DISPLAY_NUM"
 
 cat >"$WORK/xinerama.c" <<EOF
 #include <stdlib.h>
@@ -75,32 +73,8 @@ XineramaScreenInfo *XineramaQueryScreens(Display *dpy, int *number) {
 EOF
 ${CC:-cc} -shared -fPIC -o "$WORK/xinerama.so" "$WORK/xinerama.c"
 
-export HOME="$WORK/home"
-export XDG_DATA_HOME="$WORK/xdg"
-mkdir -p "$HOME/.dwm" "$XDG_DATA_HOME"
-export DISPLAY="$DISPLAY_NUM"
-unset XDG_RUNTIME_DIR || true
-[ -f "$ROOT/icons/tab-fallback.png" ] &&
-  cp "$ROOT/icons/tab-fallback.png" "$HOME/.dwm/tab-fallback.png"
-
-Xvfb "$DISPLAY_NUM" -screen 0 ${SW}x${SH}x24 >"$WORK/xvfb.log" 2>&1 &
-XPID=$!
-i=0
-while [ "$i" -lt 40 ]; do
-  if xdpyinfo >/dev/null 2>&1; then break; fi
-  sleep 0.25
-  i=$((i + 1))
-done
-
-LD_PRELOAD="$WORK/xinerama.so" "$BIN" >"$WORK/dwm.log" 2>&1 &
-DWMPID=$!
-sleep 1.5
-if ! kill -0 "$DWMPID" 2>/dev/null; then
-  echo "FAIL: dwm exited"
-  cat "$WORK/dwm.log"
-  exit 1
-fi
-
+T_DWM_ENV="LD_PRELOAD=$WORK/xinerama.so"
+t_start_dwm
 fail=0
 check() { # $1 description, $2 got, $3 want
   if [ "$2" = "$3" ]; then

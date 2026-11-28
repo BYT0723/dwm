@@ -5,28 +5,13 @@ set -eu
 DISPLAY_NUM=${1:-:96}
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 BIN=$ROOT/dwm
-WORK=$(mktemp -d /tmp/opencode/attention.XXXXXX)
 SW=1280
 SH=800
-cleanup() {
-  [ -n "${DWMPID:-}" ] && kill "$DWMPID" 2>/dev/null || true
-  [ -n "${XPID:-}" ] && kill "$XPID" 2>/dev/null || true
-  [ -n "${XT:-}" ] && kill "$XT" 2>/dev/null || true
-}
-trap cleanup EXIT INT TERM
-export HOME="$WORK/home"
-export XDG_DATA_HOME="$WORK/xdg"
-mkdir -p "$HOME/.dwm" "$XDG_DATA_HOME"
-export DISPLAY="$DISPLAY_NUM"
-unset XDG_RUNTIME_DIR || true
-[ -f "$ROOT/icons/tab-fallback.png" ] && cp "$ROOT/icons/tab-fallback.png" "$HOME/.dwm/tab-fallback.png"
-Xvfb "$DISPLAY_NUM" -screen 0 ${SW}x${SH}x24 >"$WORK/xvfb.log" 2>&1 &
-XPID=$!
-sleep 1
-"$BIN" >"$WORK/dwm.log" 2>&1 &
-DWMPID=$!
-sleep 1.5
-if ! kill -0 "$DWMPID" 2>/dev/null; then echo "FAIL: dwm exited"; cat "$WORK/dwm.log"; exit 1; fi
+T_SCREEN=${SW}x${SH}x24
+T_ICON=1
+. "$ROOT/tests/lib.sh"
+t_init attention "$DISPLAY_NUM"
+t_start_dwm
 snap() {
   xwd -root -silent >"$WORK/.snap.xwd" 2>/dev/null || true
   convert "$WORK/.snap.xwd" -crop "$2" +repage "$1" 2>/dev/null || true
@@ -40,13 +25,7 @@ ae() {
 }
 # client lives on tag 1; we watch from tag 2 (the chat-ping scenario)
 xterm -geometry 80x24+100+100 -T urgent-one >/dev/null 2>&1 & XT=$!
-wid=""; i=0
-while [ "$i" -lt 20 ]; do
-  wid=$(xdotool search --name "^urgent-one$" 2>/dev/null | head -n 1 || true)
-  if [ -n "$wid" ]; then break; fi
-  sleep 0.5; i=$((i+1))
-done
-[ -n "$wid" ] || { echo "FAIL: client never mapped"; exit 1; }
+wid=$(t_wait_win urgent-one) || { echo "FAIL: client never mapped"; exit 1; }
 sleep 0.5
 xdotool mousemove 640 400 2>/dev/null || true
 xdotool key --clearmodifiers super+2 >/dev/null 2>&1 || true

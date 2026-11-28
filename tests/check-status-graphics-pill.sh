@@ -26,32 +26,10 @@ command -v xwd >/dev/null || { echo "SKIP: xwd not installed"; exit 0; }
 command -v convert >/dev/null || { echo "SKIP: ImageMagick not installed"; exit 0; }
 [ -x "$BIN" ] || { echo "FAIL: $BIN missing; build dwm first"; exit 1; }
 
-WORK=$(mktemp -d /tmp/opencode/dwm-graphics-pill.XXXXXX)
-cleanup() {
-  [ -n "${DWMPID:-}" ] && kill "$DWMPID" 2>/dev/null || true
-  [ -n "${XPID:-}" ] && kill "$XPID" 2>/dev/null || true
-}
-trap cleanup EXIT INT TERM
-
-# throwaway HOME: no ~/.dwm/autostart.sh of the live session
-export HOME="$WORK/home"
-export XDG_DATA_HOME="$WORK/xdg"
-mkdir -p "$HOME/.dwm" "$XDG_DATA_HOME"
-export DISPLAY="$DISP"
-unset XDG_RUNTIME_DIR || true
-
-Xvfb "$DISP" -screen 0 1280x64x24 >"$WORK/xvfb.log" 2>&1 &
-XPID=$!
-sleep 1
-
-"$BIN" >"$WORK/dwm.log" 2>&1 &
-DWMPID=$!
-sleep 1.2
-if ! kill -0 "$DWMPID" 2>/dev/null; then
-  echo "FAIL: dwm exited"
-  cat "$WORK/dwm.log"
-  exit 1
-fi
+T_SCREEN=1280x64x24
+. "$ROOT/tests/lib.sh"
+t_init dwm-graphics-pill "$DISP"
+t_start_dwm
 
 # battery graphics as print_battery emits them: red outline, green charge fill
 BAT='^c#ff0000^^r8,13,2,6^^r10,11,16,10^'

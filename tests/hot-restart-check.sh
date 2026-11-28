@@ -16,34 +16,11 @@ set -eu
 DISPLAY_NUM=${1:-:98}
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 BIN=$ROOT/dwm
-WORK=$(mktemp -d /tmp/opencode/dwm-hot-restart.XXXXXX)
-
-cleanup() {
-  [ -n "${DWMPID:-}" ] && kill "$DWMPID" 2>/dev/null || true
-  [ -n "${XPID:-}" ] && kill "$XPID" 2>/dev/null || true
-}
-trap cleanup EXIT INT TERM
-
-# throwaway HOME + XDG dirs: no ~/.dwm, no autostart
-export HOME="$WORK/home"
-export XDG_DATA_HOME="$WORK/xdg"
-mkdir -p "$HOME" "$XDG_DATA_HOME"
-export DISPLAY="$DISPLAY_NUM"
-unset XDG_RUNTIME_DIR || true
-
-Xvfb "$DISPLAY_NUM" -screen 0 1280x720x24 >"$WORK/xvfb.log" 2>&1 &
-XPID=$!
-sleep 1
-
-"$BIN" >"$WORK/dwm.log" 2>&1 &
-DWMPID=$!
-sleep 1
-
-if ! kill -0 "$DWMPID" 2>/dev/null; then
-  echo "FAIL: dwm did not start"
-  cat "$WORK/dwm.log"
-  exit 1
-fi
+T_SCREEN=1280x720x24
+T_DWM_DEATH_MSG="FAIL: dwm did not start"
+. "$ROOT/tests/lib.sh"
+t_init dwm-hot-restart "$DISPLAY_NUM"
+t_start_dwm
 
 # 0.02 s is shorter than a restart takes, so most signals land in the window
 # between execvp() and setup(). 200 rounds cover the race with a wide margin.

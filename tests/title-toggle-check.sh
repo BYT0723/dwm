@@ -14,47 +14,10 @@ set -eu
 DISPLAY_NUM=${1:-:95}
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 BIN=$ROOT/dwm
-WORK=$(mktemp -d /tmp/opencode/title-toggle.XXXXXX)
-
-cleanup() {
-  [ -n "${DWMPID:-}" ] && kill "$DWMPID" 2>/dev/null || true
-  [ -n "${XPID:-}" ] && kill "$XPID" 2>/dev/null || true
-  [ -n "${XT:-}" ] && kill "$XT" 2>/dev/null || true
-}
-trap cleanup EXIT INT TERM
-
-export HOME="$WORK/home"
-export XDG_DATA_HOME="$WORK/xdg"
-mkdir -p "$HOME/.dwm" "$XDG_DATA_HOME"
-export DISPLAY="$DISPLAY_NUM"
-unset XDG_RUNTIME_DIR || true
-
-Xvfb "$DISPLAY_NUM" -screen 0 1280x800x24 >"$WORK/xvfb.log" 2>&1 &
-XPID=$!
-sleep 1
-"$BIN" >"$WORK/dwm.log" 2>&1 &
-DWMPID=$!
-sleep 1.5
-if ! kill -0 "$DWMPID" 2>/dev/null; then
-  echo "FAIL: dwm exited"
-  cat "$WORK/dwm.log"
-  exit 1
-fi
-
-# wait up to ~10s for a client window with the given title
-waitwid() {
-  i=0
-  while [ "$i" -lt 20 ]; do
-    wid=$(xdotool search --name "^$1$" 2>/dev/null | head -n 1)
-    if [ -n "$wid" ]; then
-      printf '%s' "$wid"
-      return 0
-    fi
-    sleep 0.5
-    i=$((i + 1))
-  done
-  return 1
-}
+T_SCREEN=1280x800x24
+. "$ROOT/tests/lib.sh"
+t_init title-toggle "$DISPLAY_NUM"
+t_start_dwm
 
 # client geometry: "w h rely" (rely = offset inside the frame = titleh)
 cgeom() {
@@ -123,7 +86,7 @@ fi
 echo "INFO: toggling with key $togglekey"
 
 xterm -class xterm -T titletoggle -fn 10x20 >/dev/null 2>&1 & XT=$!
-wid=$(waitwid titletoggle) || { echo "FAIL: client never mapped"; exit 1; }
+wid=$(t_wait_win titletoggle) || { echo "FAIL: client never mapped"; exit 1; }
 sleep 1.5
 
 set -- $(hints "$wid")

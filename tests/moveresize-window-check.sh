@@ -5,29 +5,13 @@ set -eu
 DISPLAY_NUM=${1:-:96}
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 BIN=$ROOT/dwm
-WORK=$(mktemp -d /tmp/opencode/mrw.XXXXXX)
 SW=1280
 SH=800
-cleanup() {
-  [ -n "${DWMPID:-}" ] && kill "$DWMPID" 2>/dev/null || true
-  [ -n "${XPID:-}" ] && kill "$XPID" 2>/dev/null || true
-  [ -n "${XT1:-}" ] && kill "$XT1" 2>/dev/null || true
-  [ -n "${XT2:-}" ] && kill "$XT2" 2>/dev/null || true
-}
-trap cleanup EXIT INT TERM
-export HOME="$WORK/home"
-export XDG_DATA_HOME="$WORK/xdg"
-mkdir -p "$HOME/.dwm" "$XDG_DATA_HOME"
-export DISPLAY="$DISPLAY_NUM"
-unset XDG_RUNTIME_DIR || true
-[ -f "$ROOT/icons/tab-fallback.png" ] && cp "$ROOT/icons/tab-fallback.png" "$HOME/.dwm/tab-fallback.png"
-Xvfb "$DISPLAY_NUM" -screen 0 ${SW}x${SH}x24 >"$WORK/xvfb.log" 2>&1 &
-XPID=$!
-sleep 1
-"$BIN" >"$WORK/dwm.log" 2>&1 &
-DWMPID=$!
-sleep 1.5
-if ! kill -0 "$DWMPID" 2>/dev/null; then echo "FAIL: dwm exited"; cat "$WORK/dwm.log"; exit 1; fi
+T_SCREEN=${SW}x${SH}x24
+T_ICON=1
+. "$ROOT/tests/lib.sh"
+t_init mrw "$DISPLAY_NUM"
+t_start_dwm
 if xprop -root _NET_SUPPORTED 2>/dev/null | grep -q _NET_MOVERESIZE_WINDOW; then
   echo "PASS: _NET_SUPPORTED advertises _NET_MOVERESIZE_WINDOW"
 else
@@ -46,19 +30,10 @@ root.send_event(ev, event_mask=X.SubstructureRedirectMask | X.SubstructureNotify
 d.sync()
 PY
 }
-waitwid() {
-  i=0
-  while [ "$i" -lt 20 ]; do
-    w=$(xdotool search --name "^$1$" 2>/dev/null | head -n 1 || true)
-    if [ -n "$w" ]; then printf '%s' "$w"; return 0; fi
-    sleep 0.5; i=$((i+1))
-  done
-  return 1
-}
 cgeom() { xwininfo -id "$1" 2>/dev/null | awk '/Absolute upper-left X:/{ax=$4} /Absolute upper-left Y:/{ay=$4} /^  Width:/{w=$2} /^  Height:/{h=$2} END{printf "%d %d %d %d", ax, ay, w, h}'; }
 # case 1: all-flags move of a floating client (NW=1, all fields=0xF00)
 xterm -class mpv -geometry 80x24+100+100 -T mrw-float >/dev/null 2>&1 & XT1=$!
-wid1=$(waitwid mrw-float) || { echo "FAIL: float client never mapped"; exit 1; }
+wid1=$(t_wait_win mrw-float) || { echo "FAIL: float client never mapped"; exit 1; }
 sleep 0.5
 sendmrw "$wid1" 3841 400 300 640 400
 sleep 0.8
@@ -91,7 +66,7 @@ else
 fi
 # case 4: tiled client ignores geometry
 xterm -geometry 80x24 -T mrw-tiled >/dev/null 2>&1 & XT2=$!
-wid2=$(waitwid mrw-tiled) || { echo "FAIL: tiled client never mapped"; exit 1; }
+wid2=$(t_wait_win mrw-tiled) || { echo "FAIL: tiled client never mapped"; exit 1; }
 sleep 0.8
 before=$(cgeom "$wid2")
 sendmrw "$wid2" 3841 900 700 600 500
