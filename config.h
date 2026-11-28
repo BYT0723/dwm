@@ -217,10 +217,10 @@ static const          int tray_pad                = 5;
  * one, in the order they should appear (unlisted clients fall back to the
  * "..." slot) */
 static const         char *tray_order[]           = {
-  "fcitx",
-  "dwm-tray-mail", "dwm-tray-rss", "dwm-tray-notify", "dwm-tray-proxy",
-  "dwm-tray-screencast", "dwm-tray-mpd", "dwm-tray-docker",
-  "...", "easyeffects", "blueman", "nm-applet", "pasystray", "udiskie", NULL
+  "dwm-tray-mail", "dwm-tray-rss", "dwm-tray-notify",
+  "fcitx", "...",
+  "dwm-tray-screencast", "dwm-tray-mpd", "dwm-tray-docker", "dwm-tray-proxy",
+  "udiskie", "easyeffects", "blueman", "pasystray", "nm-applet", "mate-power-manager", NULL
 };
 
 /* bar modules: items are grouped into three zones and each zone is filled
@@ -245,8 +245,7 @@ static const BarItem bar_center[] = { { BarTabs, 0 } };
  * screencast, mpd, docker) live in the systray, not in this zone */
 static const BarItem bar_right[]  = {
   ST(Net), ST(VPSBandwidth), { BarPillBreak, 0},
-  ST(Weather), ST(Date), { BarPillBreak, 0 },
-  ST(Battery)
+  ST(Weather), ST(Date)
 };
 
 /* portrait monitors (wh > ww) use these zones instead; orientation is a config
