@@ -13,9 +13,9 @@ height the tray actually gives its icons so GTK renders them at the native
 tray height.
 
 The same change aligns `config.h` with the new split: the seven status ids
-that now live in the tray leave `bar_right`, and the shared `Yad` WM_CLASS
-gets an explicit slot in `tray_order` instead of falling through the `"..."`
-catch-all.
+that now live in the tray leave `bar_right`, and `tray_order` names their
+per-icon classes (`dwm-tray-<key>`) so the tray order is configured one icon
+at a time instead of through the shared `"..."` catch-all.
 
 ## Current Behavior
 
@@ -39,8 +39,11 @@ catch-all.
   computes, `bh - 2 * tray_pad`, clamped to at least 1.
 - `bar_right` keeps only the ids the writer still emits (`StNet`,
   `StVPSBandwidth`, `StWeather`, `StDate`, `StBattery`).
-- `tray_order` names `"Yad"` explicitly ahead of the `"..."` catch-all, so the
-  migrated icons keep their deterministic position.
+- `~/.dwm/dwm-tray.sh` starts every icon with `exec -a dwm-tray-<key>`, so
+  each docks under its own WM_CLASS; `tray_order` lists the seven classes one
+  by one (`dwm-tray-mail` … `dwm-tray-docker`) ahead of the `"..."` catch-all,
+  making the tray order a per-icon `config.h` decision rather than one shared
+  rank.
 
 ## Success Criteria
 
