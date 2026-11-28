@@ -329,7 +329,7 @@ static const TabSize tab_size = TabFit;
  * it off. 5..10 reads well and the tab icons shrink to leave room for it. */
 static const unsigned int tab_sel_dot = 2;
 
-static const char tab_icon_path[] = "$HOME/.dwm/tab-fallback.png";  /* for clients without _NET_WM_ICON; missing file = no icon */
+static const char tab_icon_path[] = "$HOME/.dwm/tab-fallback.png";  /* last resort when a client has neither _NET_WM_ICON nor a matching .desktop Icon; missing file = no icon */
 
 /* titlebar: per-client decorations */
 static                int title_show      = 1;          /* 0 means no titlebar, 1 shows a per-client titlebar (height = font height + 2 * title_pad) */

@@ -52,6 +52,7 @@
 #include <Imlib2.h>
 
 #include "barparse.h"
+#include "deskicon.h"
 #include "drw.h"
 #include "util.h"
 
@@ -192,6 +193,7 @@ typedef struct Client Client;
 struct Client {
   char name[256];
   char class[256];
+  char instance[256];
   float mina, maxa;
   float cfact;
   int x, y, w, h;
@@ -423,6 +425,10 @@ static void setwmstate(Client *c, Atom state, int on);
 static int hasatomprop(Client *c, Atom prop, Atom val);
 static Picture geticonprop(Window w, unsigned int *icw, unsigned int *ich,
                            unsigned int alpha, int target);
+static Picture loadiconfile(const char *path, unsigned int alpha, int target,
+                            unsigned int *icw, unsigned int *ich);
+static Picture getdesktopicon(Client *c, unsigned int alpha, int target,
+                              unsigned int *icw, unsigned int *ich);
 static int getrootptr(int *x, int *y);
 static long getstate(Window w);
 static long getstateprop(Window w, const char *name, long *out, long maxvals);
@@ -747,6 +753,8 @@ void applyrules(Client *c) {
 
   strncpy(c->class, class, sizeof(c->class) - 1);
   c->class[sizeof(c->class) - 1] = '\0';
+  strncpy(c->instance, instance, sizeof(c->instance) - 1);
+  c->instance[sizeof(c->instance) - 1] = '\0';
 
   for (i = 0; i < LENGTH(rules); i++) {
     r = &rules[i];
@@ -4052,6 +4060,83 @@ Picture geticonprop(Window win, unsigned int *picw, unsigned int *pich,
   XFree(p);
 
   return ret;
+}
+
+/* the .desktop fallback: load a client icon from an image file at the target
+   size, convert it to the same premultiplied ARGB form geticonprop() builds
+   and hand it to the same resizer. None when the file is missing, unreadable
+   or not an image Imlib2 understands. */
+static Picture loadiconfile(const char *path, unsigned int alpha, int target,
+                            unsigned int *icw, unsigned int *ich) {
+  Imlib_Image im, scaled;
+  DATA32 *src, *buf;
+  uint32_t w, h, cw, ch, i, sz;
+  Picture pic;
+
+  *icw = *ich = 0;
+  if (!path || !*path || target <= 0)
+    return None;
+  im = imlib_load_image(path);
+  if (!im)
+    return None;
+  imlib_context_set_image(im);
+  imlib_image_set_has_alpha(1);
+  w = (uint32_t)imlib_image_get_width();
+  h = (uint32_t)imlib_image_get_height();
+  if (w == 0 || h == 0) {
+    imlib_free_image();
+    return None;
+  }
+  if (w <= h) {
+    ch = target;
+    cw = w * (uint32_t)target / h;
+    if (cw == 0)
+      cw = 1;
+  } else {
+    cw = target;
+    ch = h * (uint32_t)target / w;
+    if (ch == 0)
+      ch = 1;
+  }
+  /* scale first so an oversized source never turns into a full-resolution
+     temporary buffer; the final picture is built from the target-sized data */
+  scaled = imlib_create_cropped_scaled_image(0, 0, (int)w, (int)h, (int)cw,
+                                             (int)ch);
+  imlib_context_set_image(im);
+  imlib_free_image_and_decache();
+  if (!scaled)
+    return None;
+  imlib_context_set_image(scaled);
+  imlib_image_set_has_alpha(1);
+  src = imlib_image_get_data_for_reading_only();
+  if (!src) {
+    imlib_free_image_and_decache();
+    return None;
+  }
+  sz = cw * ch;
+  buf = ecalloc(sz, sizeof(DATA32));
+  for (i = 0; i < sz; i++)
+    buf[i] = prealpha(src[i], alpha);
+  imlib_free_image_and_decache();
+  pic = drw_picture_create_resized(drw, (char *)buf, cw, ch, cw, ch);
+  free(buf);
+  if (!pic)
+    return None;
+  *icw = cw;
+  *ich = ch;
+  return pic;
+}
+
+/* the .desktop icon for c at one target size: resolve the entry's Icon=
+   (absolute path or a themed name) and load it. None when the class has no
+   usable entry or the file cannot be decoded. */
+static Picture getdesktopicon(Client *c, unsigned int alpha, int target,
+                              unsigned int *icw, unsigned int *ich) {
+  char path[1024];
+
+  if (!deskicon_lookup(c->class, c->instance, target, path, sizeof path))
+    return None;
+  return loadiconfile(path, alpha, target, icw, ich);
 }
 
 int getrootptr(int *x, int *y) {
@@ -7603,11 +7688,26 @@ void updateicon(Client *c) {
   c->icon_alpha = new_alpha;
   c->tabicon_size = tabsz;
   c->titleicon_size = titlesz;
+  /* icon source order: the client's own _NET_WM_ICON, then the Icon= of its
+     .desktop entry (clients such as WeChat and xterm publish no icon at all),
+     then, for tabs only, tab_icon_path in tabicon_get(). Each slot asks for
+     its own size so themed icons can pick the closest file per surface. */
   c->icon = geticonprop(c->win, &c->icw, &c->ich, new_alpha, ICONSIZE);
-  if (tabsz)
+  if (!c->icon)
+    c->icon = getdesktopicon(c, new_alpha, ICONSIZE, &c->icw, &c->ich);
+  if (tabsz) {
     c->tabicon = geticonprop(c->win, &c->tabicw, &c->tabich, new_alpha, tabsz);
-  if (titlesz > 0)
-    c->titleicon = geticonprop(c->win, &c->titleicw, &c->titleich, new_alpha, titlesz);
+    if (!c->tabicon)
+      c->tabicon =
+          getdesktopicon(c, new_alpha, tabsz, &c->tabicw, &c->tabich);
+  }
+  if (titlesz > 0) {
+    c->titleicon = geticonprop(c->win, &c->titleicw, &c->titleich, new_alpha,
+                               titlesz);
+    if (!c->titleicon)
+      c->titleicon =
+          getdesktopicon(c, new_alpha, titlesz, &c->titleicw, &c->titleich);
+  }
 }
 
 

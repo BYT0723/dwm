@@ -22,6 +22,11 @@ three-zone bar, tab pills, per-client titlebars, vanitygaps layouts, and a
   (one pill per client), toggled at runtime with `Mod+Shift+b`. Sizing via
   `TabFit / TabFill / TabFixed`.
 - **Titlebar**: optional per-client titlebar with icon, alignment and button labels.
+- **Client icons**: a client's `_NET_WM_ICON` wins; clients that publish none
+  (WeChat, xterm) fall back to the `Icon=` of the `.desktop` entry matching
+  their `WM_CLASS` — an absolute path or a name resolved through the GTK icon
+  theme and its inheritance chain — and finally to `tab_icon_path` in the tab
+  row.
 - **Window switcher**: `Mod+grave` opens an Alt-Tab style overlay (`SwitcherList` or
   `SwitcherStrip` thumbnail cards), collects windows from every monitor and tag,
   cycles while the modifier is held and commits on release.

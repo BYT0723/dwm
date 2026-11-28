@@ -3,7 +3,7 @@
 
 include config.mk
 
-SRC = barparse.c drw.c dwm.c util.c
+SRC = barparse.c deskicon.c drw.c dwm.c util.c
 OBJ = ${SRC:.c=.o}
 
 all: dwm
@@ -26,8 +26,12 @@ status-ids.h contrib/status-ids.sh: status-ids.def tests/gen-status-ids.sh
 tests/barparse_test: tests/barparse_test.c barparse.c barparse.h status-ids.h
 	${CC} -std=c99 -pedantic -Wall -Os -o $@ tests/barparse_test.c barparse.c
 
-test: tests/barparse_test
+tests/deskicon_test: tests/deskicon_test.c deskicon.c deskicon.h
+	${CC} -std=c99 -pedantic -Wall -Os -o $@ tests/deskicon_test.c deskicon.c
+
+test: tests/barparse_test tests/deskicon_test
 	./tests/barparse_test
+	./tests/deskicon_test
 	./tests/check-status-ids.sh
 	./tests/check-pill-radius.sh
 	./tests/show-desktop-check.sh
@@ -40,6 +44,7 @@ test: tests/barparse_test
 # xsetroot, xwd and ImageMagick (convert/compare)
 smoke: dwm
 	./tests/dwm-smoke.sh
+	./tests/icon-fallback-check.sh
 	./tests/check-status-graphics-pill.sh
 	./tests/systray-monitor-check.sh
 	./tests/systray-guards-check.sh
@@ -48,12 +53,12 @@ smoke: dwm
 	./tests/ewmh-state-check.sh
 
 clean:
-	rm -f dwm ${OBJ} status-ids.h contrib/status-ids.sh dwm-${VERSION}.tar.gz tests/barparse_test
+	rm -f dwm ${OBJ} status-ids.h contrib/status-ids.sh dwm-${VERSION}.tar.gz tests/barparse_test tests/deskicon_test
 
 dist: clean
 	mkdir -p dwm-${VERSION}
 	cp -R LICENSE Makefile README config.h config.mk\
-		barparse.h status-ids.def dwm.1 drw.h util.h ${SRC} dwm.png transient.c dwm-${VERSION}
+		barparse.h deskicon.h status-ids.def dwm.1 drw.h util.h ${SRC} dwm.png transient.c dwm-${VERSION}
 	tar -cf dwm-${VERSION}.tar dwm-${VERSION}
 	gzip dwm-${VERSION}.tar
 	rm -rf dwm-${VERSION}
