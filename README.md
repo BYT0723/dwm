@@ -43,7 +43,9 @@ three-zone bar, tab pills, per-client titlebars, vanitygaps layouts, and a
 - **Layouts**: vanitygaps set (`tile`, `spiral`, `dwindle`, `deck`, `bstack`,
   `grid`, `nrowgrid`, …) plus `mfact`/`cfact` presets, gaps control, `focusmaster`,
   `maximize`/`fullscreen`, hide/show window set.
-- **Systray**: with configurable pinning, spacing and icon order.
+- **Systray**: with configurable pinning, spacing and icon order; advertises
+  `_NET_SYSTEM_TRAY_ICON_SIZE` (`bh - 2 * tray_pad`) so GTK/yad icons match
+  the bar instead of GTK's 16px default.
 - **Status protocol**: `status-ids.def` is the single source of truth. `make`
   derives `status-ids.h` (C enum) and `contrib/status-ids.sh` (shell ids);
   `make test` fails on any drift.

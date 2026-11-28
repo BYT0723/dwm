@@ -30,4 +30,5 @@ is missing from this index.
 | [SPEC-tags-pill-empty-dot.md](SPEC-tags-pill-empty-dot.md) | implemented | Empty tags use a tiny solid dot (`tag_empty_dot_radius`) instead of a hollow ring. |
 | [SPEC-tags-pill-showdesktop.md](SPEC-tags-pill-showdesktop.md) | implemented | Press-hold the tags-pill left segment to peek at the desktop. |
 | [SPEC-titlebar-config.md](SPEC-titlebar-config.md) | implemented | Titlebar icon/alignment/text/buttons; the knobs were later normalized to `title_show_icon`, `title_text`, `title_align`, `title_btns`. |
+| [SPEC-tray-icon-size.md](SPEC-tray-icon-size.md) | implemented | Tray advertises `_NET_SYSTEM_TRAY_ICON_SIZE` (`bh - 2 * tray_pad`) so GTK/yad icons render at the bar's tray height; `config.h` drops the ids that moved to the tray. |
 | [SPEC-windowhook.md](SPEC-windowhook.md) | implemented | `windowhook_cmd` runs a shell hook on window open/close with window metadata in the environment. |

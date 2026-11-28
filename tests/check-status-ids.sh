@@ -14,7 +14,9 @@
 #      - dwm-status.sh has no hardcoded \xNN block ids and every ${ST_*}
 #        resolves in the def (writer must use ST_*_BYTE);
 #      - every [$ST_*, key in dwm-statuscmd.sh resolves in the def and is
-#        actually emitted by the writer (no dead click actions).
+#        backed by something that paints it: a writer block in dwm-status.sh
+#        or a tray_state_<key> function in dwm-tray.sh (no dead click
+#        actions; ~/.dwm moved the indicator icons into the XEMBED tray).
 #
 # Run: ./tests/check-status-ids.sh  (also runs as part of `make test`)
 # Override the writer location: DWM_STATUS_DIR=/path/to/scripts ./tests/check-status-ids.sh
@@ -112,6 +114,16 @@ else
     fi
   done
   info "writer emits ids:$emitted"
+  # the tray daemon paints some indicators instead of the bar writer; its
+  # tray_state_<key> names are the def names in any case (mail -> Mail)
+  tray_emitted=""
+  if [ -f "$wdir/dwm-tray.sh" ]; then
+    for key in $(sed -n 's/^tray_state_\([a-z0-9_]*\)().*/\1/p' "$wdir/dwm-tray.sh"); do
+      n=$(def_num "$(printf '%s' "$key" | tr '[:lower:]' '[:upper:]')")
+      [ -n "$n" ] && tray_emitted="$tray_emitted $n"
+    done
+    info "tray emits ids:$tray_emitted"
+  fi
   if [ -f "$wdir/dwm-statuscmd.sh" ]; then
     for key in $(grep -o '\[[^,]*,' "$wdir/dwm-statuscmd.sh" | tr -d '[,' | sort -u); do
       case "$key" in
@@ -124,8 +136,8 @@ else
         err "dwm-statuscmd.sh key [$key] unknown in $DEF"
       elif ! contains "$def_real" "$base=$n"; then
         err "dwm-statuscmd.sh key [$key] is not an emittable block"
-      elif ! contains "$emitted" "$n"; then
-        err "dwm-statuscmd.sh action [$key] (id $n) has no writer block in dwm-status.sh"
+      elif ! contains "$emitted" "$n" && ! contains "$tray_emitted" "$n"; then
+        err "dwm-statuscmd.sh action [$key] (id $n) has no writer block in dwm-status.sh and no tray state in dwm-tray.sh"
       fi
     done
   else

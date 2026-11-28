@@ -69,6 +69,7 @@ smoke: dwm
 	./tests/check-status-graphics-pill.sh
 	./tests/systray-monitor-check.sh
 	./tests/systray-guards-check.sh
+	./tests/systray-icon-size-check.sh
 	./tests/bar-slot-budget-check.sh
 	./tests/hot-restart-check.sh
 	./tests/ewmh-state-check.sh

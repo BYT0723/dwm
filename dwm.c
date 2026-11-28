@@ -123,6 +123,7 @@ enum {
   NetSystemTrayOrientation,
   NetSystemTrayOrientationHorz,
   NetSystemTrayVisual,
+  NetSystemTrayIconSize,
   NetWMFullscreen,
   NetWMMaximizedVert,
   NetWMMaximizedHorz,
@@ -502,6 +503,7 @@ static void setfocus(Client *c);
 static void setfullscreen(Client *c, int fullscreen);
 static void setlayout(const Arg *arg, unsigned int event);
 static void setstateprop(Window w, Atom a, unsigned long *vals, int nvals);
+static void settrayiconsize(Window w);
 static void setup(void);
 static void setframeextents(Client *c);
 static void setframeextentswin(Window w, int bw, int top);
@@ -6216,6 +6218,8 @@ static void initatoms(void) {
       XInternAtom(dpy, "_NET_SYSTEM_TRAY_ORIENTATION_HORZ", False);
   netatom[NetSystemTrayVisual] =
       XInternAtom(dpy, "_NET_SYSTEM_TRAY_VISUAL", False);
+  netatom[NetSystemTrayIconSize] =
+      XInternAtom(dpy, "_NET_SYSTEM_TRAY_ICON_SIZE", False);
   netatom[NetWMName] = XInternAtom(dpy, "_NET_WM_NAME", False);
   netatom[NetWMIcon] = XInternAtom(dpy, "_NET_WM_ICON", False);
   netatom[NetWMState] = XInternAtom(dpy, "_NET_WM_STATE", False);
@@ -6694,6 +6698,18 @@ static Window traywin(void) {
     return m ? m->barwin : None;
   }
   return systray ? systray->win : None;
+}
+
+/* GtkStatusIcon (yad --notification) reads _NET_SYSTEM_TRAY_ICON_SIZE off the
+   selection owner to size a themed icon and falls back to 16px when it is
+   missing. Advertise the height the tray already gives its icons, so a client
+   does not scale against that stale default. */
+static void settrayiconsize(Window w) {
+  int size = bh - 2 * tray_pad;
+  unsigned long value = size > 0 ? (unsigned long)size : 1;
+
+  XChangeProperty(dpy, w, netatom[NetSystemTrayIconSize], XA_CARDINAL, 32,
+                  PropModeReplace, (unsigned char *)&value, 1);
 }
 
 void tag(const Arg *arg, unsigned int event) {
@@ -7555,6 +7571,7 @@ static void updatesystraymerged(int flag) {
     XSelectInput(dpy, m->barwin, wa.event_mask);
     XChangeProperty(dpy, m->barwin, netatom[NetSystemTrayOrientation], XA_CARDINAL, 32,
                     PropModeReplace, (unsigned char *)&netatom[NetSystemTrayOrientationHorz], 1);
+    settrayiconsize(m->barwin);
     XSetSelectionOwner(dpy, netatom[NetSystemTray], m->barwin, CurrentTime);
     if (XGetSelectionOwner(dpy, netatom[NetSystemTray]) != m->barwin)
       return; /* lost the race; retry on the next call */
@@ -7634,6 +7651,7 @@ void updatesystray(int flag) {
     wa.override_redirect = True;
     wa.border_pixel = scheme[SchemeSystray][ColBorder].pixel;
     XChangeProperty(dpy, systray->win, netatom[NetSystemTrayOrientation], XA_CARDINAL, 32, PropModeReplace, (unsigned char *)&netatom[NetSystemTrayOrientationHorz], 1);
+    settrayiconsize(systray->win);
     XChangeWindowAttributes(dpy, systray->win, CWEventMask|CWOverrideRedirect|CWBackPixel|CWBorderPixel, &wa);
     uint32_t opacity = (uint32_t)(alphas[SchemeSystray][1] * 0x01010101U);
     XChangeProperty(dpy, systray->win, netatom[NetWMWindowOpacity], XA_CARDINAL, 32, PropModeReplace, (unsigned char *)&opacity, 1);

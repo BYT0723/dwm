@@ -212,7 +212,9 @@ static const unsigned int tray_pinning            = 1;  /* 0: sloppy systray fol
 static const unsigned int tray_spacing            = 4;  /* systray spacing */
 static const          int tray_pinning_fail_first = 1;  /* 1: if pinning fails, display systray on the first monitor, False: display systray on the last monitor*/
 static const          int tray_pad                = 5;
-static const         char *tray_order[]           = { "fcitx", "...", "easyeffects", "blueman", "nm-applet", "pasystray", "udiskie", NULL };
+static const         char *tray_order[]           = { "fcitx", "Yad", "...", "easyeffects", "blueman", "nm-applet", "pasystray", "udiskie", NULL };
+/* the status indicators that moved to the tray (~/.dwm/dwm-tray.sh) all dock
+ * with WM_CLASS "Yad", ranked ahead of the "..." catch-all */
 
 /* bar modules: items are grouped into three zones and each zone is filled
  * in array order. left starts at the bar's left edge, right ends at its
@@ -232,11 +234,12 @@ static const BarItem bar_left[] = {
   ST(Cpu), ST(Mem), ST(Disk), { BarPillBreak, 0 },
 };
 static const BarItem bar_center[] = { { BarTabs, 0 } };
+/* the indicator icons (~/.dwm/dwm-tray.sh: mail, rss, notify, proxy,
+ * screencast, mpd, docker) live in the systray, not in this zone */
 static const BarItem bar_right[]  = {
   ST(Net), ST(VPSBandwidth), { BarPillBreak, 0},
-  ST(Docker), { BarPillBreak, 0 },
   ST(Weather), ST(Date), { BarPillBreak, 0 },
-  ST(Rss), ST(Mail), ST(Notify), ST(Proxy), ST(Mpd), ST(Screencast), ST(Battery)
+  ST(Battery)
 };
 
 /* portrait monitors (wh > ww) use these zones instead; orientation is a config
