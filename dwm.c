@@ -2762,14 +2762,15 @@ static int tablayout(Monitor *m, int avail, TabCell *cells, int max,
  * (both end up going through prealpha()). A missing file simply means
  * "no icon", never an error.
  *
- * TabModeIcons shrinks the tab icon to leave room under it for the dot zone,
- * so a client carries a second picture at that size (c->tabicon). */
+ * TabModeIcons reserves the dot zone under the icon only in TabMarkDot; then a
+ * client carries a second picture at that size (c->tabicon). */
 
-/* radius of the mark drawn under a TabModeIcons icon: the filled selection
-   dot or the hidden hollow dot. tabiconsize() and tabdraw() must agree on it,
-   so both go through here; 0 outside TabModeIcons (no dot zone). */
+/* radius of the dots drawn under a TabModeIcons icon: the selection dot or the
+   hidden hollow dot. Only TabMarkDot uses that zone, so the dots and their room
+   disappear in the other modes; tabiconsize() and tabdraw() both go through
+   here so they always agree (0 = no dot zone). */
 static int tabmarkr(void) {
-  return tab_mode == TabModeIcons ? (int)tab_dot : 0;
+  return tab_mode == TabModeIcons && tab_mark == TabMarkDot ? (int)tab_dot : 0;
 }
 
 /* icon size the tab row uses; TabModeIcons reserves the dot's room, sharing
@@ -3046,7 +3047,7 @@ static void tabpaint(Monitor *m, int x, int w, Client *c) {
         contentw - minpad >= (int)(iw + ICONSPACING)) {
       cx = MAX(minpad, (contentw - tw - (int)(iw + ICONSPACING)) / 2);
       drw_text(drw, cxx, 0, contentw, bh, cx + iw + ICONSPACING, text, 0, 0);
-      if (scm == SchemeSel && tab_icon_stroke)
+      if (scm == SchemeSel && tab_mark == TabMarkStroke)
         drw_icon_stroke(drw, cxx + cx, (bh - (int)ih) / 2, iw, ih, ic,
                         (int)tab_icon_stroke);
       drw_pic(drw, cxx + cx, (bh - (int)ih) / 2, iw, ih, ic);
@@ -3086,10 +3087,10 @@ static void tabdraw(Monitor *m, int x0, const TabCell *cells, int ncells) {
     return;
   }
 
-  /* one pill shared by every icon, painted in SchemeTabIcons: the icon stroke
-     (or the fallback selection dot) and the hidden hollow dot carry the
-     per-client state. Edge pads are lpad like the text pills; the border is
-     drawn for square pills too, only the rounded caps are gated on pillr. */
+  /* one pill shared by every icon, painted in SchemeTabIcons: tab_mark decides
+     what marks the current window (a stroke, the dots, or nothing). Edge pads
+     are lpad like the text pills; the border is drawn for square pills too,
+     only the rounded caps are gated on pillr. */
   {
     int pillw = cells[ncells - 1].x + cells[ncells - 1].w + lpad;
 
@@ -3127,18 +3128,18 @@ static void tabdraw(Monitor *m, int x0, const TabCell *cells, int ncells) {
     if (top < 0)
       top = 0;
 
-    {
+    if (tab_mark == TabMarkDot) {
       int dotx = cx + cells[i].w / 2;
       int doty = top + (int)ih + gap + rmax;
       if (HIDDEN(c) && tab_dot > 0)
         tabhiddot_paint(dotx, doty, (int)tab_dot);
-      else if (scm == SchemeSel && tab_dot > 0 && (!tab_icon_stroke || !ic))
+      else if (scm == SchemeSel && tab_dot > 0)
         tabseldot_paint(SchemeTabIcons, dotx, doty, (int)tab_dot);
     }
     if (ic) {
       int ix = cx + ((int)cells[i].w - (int)iw) / 2;
 
-      if (scm == SchemeSel && tab_icon_stroke)
+      if (scm == SchemeSel && tab_mark == TabMarkStroke)
         drw_icon_stroke(drw, ix, top, iw, ih, ic, (int)tab_icon_stroke);
       drw_pic(drw, ix, top, iw, ih, ic);
     }

@@ -324,15 +324,22 @@ static TabMode tab_mode = TabModeIcons;
 typedef enum { TabFit, TabFill, TabFixed } TabSize;
 static const TabSize tab_size = TabFit;
 
-/* TabModeIcons mark under an icon: radius in px, 0 turns it off. A hidden
- * client gets a hollow circle; the selected client gets a filled one only
- * while tab_icon_stroke is 0 (or the client has no icon to outline), so the
- * stroke takes over by default. The tab icons shrink to leave room for it. */
+/* how TabModeIcons marks the current window:
+ * TabMarkStroke: outline the icon (tab_icon_stroke px)
+ * TabMarkDot:    a filled dot under it (tab_dot px); hidden clients get a
+ *                hollow one instead
+ * TabMarkNone:   no icon mark; the pill and the hidden alpha still show state
+ * TabModeIconTitle only strokes an icon under TabMarkStroke, and never draws
+ * a dot. */
+typedef enum { TabMarkStroke, TabMarkDot, TabMarkNone } TabMark;
+static TabMark tab_mark = TabMarkStroke;
+
+/* TabMarkDot only: radius of the dots under an icon, 0 = none. The tab icons
+ * shrink to leave room for them. It can default to a real radius now that
+ * tab_mark (not this value) decides whether a dot is drawn at all. */
 static const unsigned int tab_dot = 2;
 
-/* TabModeIcons/TabModeIconTitle: outline the current window's tab icon in the
- * tab scheme's foreground. This is the halo width in px (1..2); 0 turns it off
- * and brings back the filled selection dot. The halo follows the icon's own
+/* TabMarkStroke only: halo width in px (1..2). The halo follows the icon's own
  * alpha, so it hugs the artwork instead of boxing the cell. */
 static const unsigned int tab_icon_stroke = 1;
 

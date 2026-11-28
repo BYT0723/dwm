@@ -9,10 +9,10 @@
 4. 描边色取图标所在 pill 的 scheme 前景：`TabModeIcons` 用 `SchemeTabIcons`
    fg（黑底白边），`TabModeIconTitle` 用 `SchemeSel` fg（cyan 底黑边），
    天然与底色对比，不新增配色项。
-5. 选中实心圆点默认关闭（用户已确认「不保留」），但 hidden 空心圆是另一个
-   标记（`SPEC-hide-hollow.md`），要保留；两者共用一个半径开关 `tab_dot`
-   （用户确认合并 `tab_sel_dot` / `tab_hid_dot`）。选中点只在
-   `tab_icon_stroke == 0` 或窗口完全没有图标时作为回退出现。
+5. 选中实心圆点默认关闭（用户已确认「不保留」）。互斥用一个显式模式枚举表达：
+   `tab_mark` 选 `TabMarkStroke`（描边）/ `TabMarkDot`（圆点）/ `TabMarkNone`
+   （无标记），默认 `TabMarkStroke`。只有 `TabMarkDot` 读 `tab_dot`（默认 2）、
+   只有 `TabMarkStroke` 读 `tab_icon_stroke`（默认 1），两个半径天然互斥。
 6. 单分支 `feat/tab-icon-stroke`，工作区
    `~/Workspace/Worktrees/dwm-feat-tab-icon-stroke`，不在 `master` 上开发。
 → 有误现在纠正，否则按此推进。
@@ -49,11 +49,11 @@ slot、hover 行为不变；构建与测试全绿。
 - `drw.c/.h` → 新增 `drw_icon_stroke()`：把图标 alpha 当 mask，按 r-disc 偏移
   多次合成 scheme 前景纯色，画在图标下面；纯色 source 单例缓存，颜色变才重建。
 - `dwm.c` → `tabpaint()`（IconTitle）与 `tabdraw()`（Icons）在 `drw_pic()` 前
-  调 `drw_icon_stroke()`；`tabiconsize()`/`tabdraw()` 的点区半径改由
-  `tabmarkr()` = `tab_dot` 统一；选中点只在 `tab_icon_stroke == 0`（或窗口
-  完全没有图标）时回退绘制。
-- `config.h` → `tab_icon_stroke = 1`、`tab_dot = 2`（合并原 `tab_sel_dot`
-  与 `tab_hid_dot`）。
+  调 `drw_icon_stroke()`；`tabiconsize()`/`tabdraw()` 的点区半径由
+  `tabmarkr()` 统一，只有 `tab_mark == TabMarkDot` 返回 `tab_dot`，其余模式
+  返回 0（点区与圆点一起消失）；描边只在 `tab_mark == TabMarkStroke` 时调用。
+- `config.h` → `TabMark tab_mark = TabMarkStroke`、`tab_dot = 2`（仅
+  `TabMarkDot`）、`tab_icon_stroke = 1`（仅 `TabMarkStroke`）。
 - `tests/tab-icon-stroke-check.sh` → 像素回归：focus 跟随描边、非选中无描边。
 - `docs/specs/README.md` → 索引本文件。
 
@@ -76,9 +76,9 @@ static Picture stroke_source(Drw *drw, unsigned long p) {
   （绿/红），聚焦其中一个，截图后定位绿色图标 bbox，断言外扩 1px 环内有
   scheme 前景（白）像素，未聚焦图标的同位置环内没有；切换焦点后描边跟随。
   挂到 `make smoke`。
-- 目检矩阵：`TabModeIcons` / `TabModeIconTitle`、hidden client（空心圆仍在）、
-  `tab_icon_stroke = 0` 回退到选中实心点、`tab_dot = 0`、`pill_radius = 0`、
-  `BarModeFlat`、多屏各自跟随 sel。
+- 目检矩阵：`TabMarkStroke`（默认，描边、图标满高）、`TabMarkDot` +
+  `tab_dot = 2`（选中实心 + hidden 空心、图标缩小）、`TabMarkNone`（两者都无）、
+  `TabModeIconTitle`、`pill_radius = 0`、`BarModeFlat`、多屏各自跟随 sel。
 
 ## 需求明细
 1. 描边只画当前窗口：`TabModeIcons` 中 `scm == SchemeSel` 的 cell，
@@ -87,11 +87,13 @@ static Picture stroke_source(Drw *drw, unsigned long p) {
    实现为 `(2r+1)²-1` 次 `PictOpOver` 合成，r 限 1–2（配置注释说明）。
 3. 描边色 = 当前 scheme `ColFg`，alpha 强制不透明（同 `drw_border_pixel` 思路），
    避免主题 alpha 把描边变没。
-4. 几何不变：不改 `tablayout()`，描边落在 cell 内与 `tab_icon_gap` 的空隙里；
-   slot、pill 宽度、hover 命中区不变。
-5. 点区只有一个半径开关 `tab_dot`（默认 2）：hidden 空心圆恒用该半径；选中
-   实心点只在 `tab_icon_stroke == 0` 或窗口完全没有图标时绘制，因此默认描边
-   生效时看不到选中点，回退语义与改动前一致。
+4. 几何：不改 `tablayout()`（cell 宽度只跟图标走）；描边落在 cell 内与
+   `tab_icon_gap` 的空隙里，slot、pill 宽度、hover 命中区不变。只有
+   `TabMarkDot` 按 `bar_tabdotroom()` 缩出点区；`TabMarkStroke` / `TabMarkNone`
+   下图标用满 `ICONSIZE`。
+5. 模式互斥由 `tab_mark` 枚举表达：`TabMarkStroke` 只读 `tab_icon_stroke`，
+   `TabMarkDot` 只读 `tab_dot`（选中实心 + hidden 空心），`TabMarkNone` 两者
+   都不画。`TabModeIconTitle` 仅在 `TabMarkStroke` 下描边，永不带点。
 6. 图标 Picture 不做任何缓存/失效改动；不新增 `Client` 字段。
 
 ## Boundaries
@@ -107,8 +109,11 @@ static Picture stroke_source(Drw *drw, unsigned long p) {
 - [ ] `TabModeIcons`：当前窗口图标外圈有 1px 描边（白），其它图标没有。
 - [ ] `TabModeIconTitle`：选中 pill（cyan 底）图标外圈有 1px 黑描边。
 - [ ] 焦点/屏切换后描边立即跟随，无需重建图标。
-- [ ] 默认下选中实心点不出现；hidden 空心圆（`tab_dot = 2`）与改动前一致。
-- [ ] `tab_icon_stroke = 0` 时选中实心点回退，与改动前逐像素一致。
+- [ ] `TabMarkStroke`（默认）：当前窗口图标有 1px 描边，图标用满高度，无点。
+- [ ] `TabMarkDot` + `tab_dot = 2`：选中实心点与 hidden 空心圆恢复，图标缩回
+      点区高度；`tab_dot = 0` 时两者都没有。
+- [ ] `TabMarkNone`：无描边、无点，hidden 仅靠半透明。
+- [ ] `tab_mark` 切换只改一行，`tab_dot` / `tab_icon_stroke` 不会互相干扰。
 - [ ] pill 宽度、slot 数量与位置、hover 不受影响。
 - [ ] `make clean && make` 零警告，`make test` / `make smoke` 全绿，
       `git diff --check` 干净。

@@ -20,9 +20,16 @@ fail() {
   exit 1
 }
 
+mark=$(sed -n 's/^static TabMark tab_mark *= *\(TabMark[A-Za-z]*\);.*/\1/p' \
+  "$ROOT/config.h")
+. "$ROOT/tests/lib.sh"
+if [ "$mark" != "TabMarkStroke" ]; then
+  echo "skip: tab_mark = ${mark:-unset}, the row is not stroked"
+  exit 0
+fi
+
 T_SCREEN=1280x300x24
 T_XVFB_ARGS=-noreset
-. "$ROOT/tests/lib.sh"
 t_init dwm-tabstroke "$DISPLAY_NUM"
 T_DWM_DEATH_MSG="FAIL: dwm exited (see $WORK/dwm.log)"
 t_start_dwm

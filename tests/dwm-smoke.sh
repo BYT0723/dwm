@@ -121,11 +121,17 @@ if [ -s "$ROOT/tests/.smoke-bar.png" ] && [ -s "$ROOT/tests/.smoke-bar-icons.png
     ;;
   esac
 
-  # either mode can be the baseline (config defaults to icon-only): the two
-  # modes must differ in icon height, with the icon-only one smaller because it
-  # reserves a row under each icon for the selection dot and rebuilds the icon
-  # picture smaller. The client icons are red (nothing else in the bar is), so
-  # measure the height of the reddish pixels in each strip.
+  # either mode can be the baseline (config defaults to icon-only). A dot zone
+  # (TabMarkDot with tab_dot > 0) makes the icon-only strip shorter: it
+  # reserves a row under each icon and rebuilds the icon picture smaller. The
+  # stroke and none marks keep the full-height icon in both modes. The client
+  # icons are red (nothing else in the bar is), so measure the height of the
+  # reddish pixels in each strip.
+  dotzone=0
+  if grep -qE 'tab_mark[[:space:]]*=[[:space:]]*TabMarkDot' "$ROOT/config.h" 2>/dev/null &&
+    ! grep -qE 'tab_dot[[:space:]]*=[[:space:]]*0;' "$ROOT/config.h" 2>/dev/null; then
+    dotzone=1
+  fi
   redh() {
     box=$(convert "$1" -fx '(r>0.15 && r>1.8*g && r>1.8*b) ? 1 : 0' \
       -format "%@" info: 2>/dev/null || true)
@@ -136,6 +142,13 @@ if [ -s "$ROOT/tests/.smoke-bar.png" ] && [ -s "$ROOT/tests/.smoke-bar-icons.png
   hB=$(redh "$ROOT/tests/.smoke-bar-icons.png")
   if [ -z "$hA" ] || [ -z "$hB" ] || [ "$hA" = 0 ] || [ "$hB" = 0 ]; then
     echo "SKIP: no client icon in the strips to measure ($hA -> $hB)"
+  elif [ "$dotzone" = 0 ]; then
+    if [ "$hA" = "$hB" ]; then
+      echo "PASS: no dot zone, both modes keep the full-height icon ($hA px)"
+    else
+      echo "FAIL: modes without a dot zone must keep one icon height ($hA -> $hB px)"
+      exit 1
+    fi
   elif [ "$hA" = "$hB" ]; then
     echo "FAIL: icon-only mode did not shrink the tab icons ($hA -> $hB px)"
     exit 1
