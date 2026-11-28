@@ -45,7 +45,7 @@ static char *colors[][3] = {
     [SchemeNorm]     = { col_white,    col_black,    col_ab_black },
     [SchemeSel]      = { col_black,    col_cyan,     col_cyan     },
     [SchemeHid]      = { col_white,    col_ab_black, col_ab_black },
-    [SchemeTabIcons] = { col_white,    col_black,    col_white    },
+    [SchemeTabIcons] = { col_white,    col_black,    col_black    },
     // status
     [SchemeStatus]   = { col_white,    col_black,    col_white    },
     // systray
@@ -350,7 +350,7 @@ static const unsigned int tab_dot = 2;
 
 /* TabMarkStroke only: halo width in px (1..2). The halo follows the icon's own
  * alpha, so it hugs the artwork instead of boxing the cell. */
-static const unsigned int tab_icon_stroke = 1;
+static const unsigned int tab_icon_stroke = 2;
 
 /* TabModeIcons only: percent of the halo colour taken from the pill's
  * foreground, the rest mixed toward its background. 100 keeps the raw
