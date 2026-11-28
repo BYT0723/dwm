@@ -701,13 +701,13 @@ static CacheEntry *cache_put(const char *key) {
 }
 
 int deskicon_lookup(const char *class, const char *instance, int size,
-                    char *path, size_t pathlen) {
+                    const char *theme, char *path, size_t pathlen) {
   char appdirs[DESKICON_MAXDIRS][DESKICON_PATH];
   char iconroots[DESKICON_MAXDIRS][DESKICON_PATH];
   const char *appptrs[DESKICON_MAXDIRS], *iconptrs[DESKICON_MAXDIRS];
   char datadirs[2048];
   const char *home, *data;
-  char key[600];
+  char key[1024];
   CacheEntry *c;
   DeskiconSource src;
   int napps = 0, nicons = 0, i;
@@ -716,8 +716,8 @@ int deskicon_lookup(const char *class, const char *instance, int size,
     path[0] = '\0';
   if (!class || !*class)
     return 0;
-  snprintf(key, sizeof key, "%s\x1f%s\x1f%d", class, instance ? instance : "",
-           size);
+  snprintf(key, sizeof key, "%s\x1f%s\x1f%d\x1f%s", class,
+           instance ? instance : "", size, theme ? theme : "");
   c = cache_find(key);
   if (c)
     return c->found ? copy_path(c->path, path, pathlen) : 0;
@@ -761,7 +761,7 @@ int deskicon_lookup(const char *class, const char *instance, int size,
   src.napps = napps;
   src.icons = iconptrs;
   src.nicons = nicons;
-  src.theme = icon_theme();
+  src.theme = (theme && *theme) ? theme : icon_theme();
   src.size = size;
 
   c = cache_put(key);

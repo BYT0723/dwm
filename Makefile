@@ -3,7 +3,7 @@
 
 include config.mk
 
-SRC = barparse.c deskicon.c drw.c dwm.c util.c
+SRC = barparse.c deskicon.c drw.c dwm.c util.c xsettings.c
 OBJ = ${SRC:.c=.o}
 
 all: dwm
@@ -29,9 +29,13 @@ tests/barparse_test: tests/barparse_test.c barparse.c barparse.h status-ids.h
 tests/deskicon_test: tests/deskicon_test.c deskicon.c deskicon.h
 	${CC} -std=c99 -pedantic -Wall -Os -o $@ tests/deskicon_test.c deskicon.c
 
-test: tests/barparse_test tests/deskicon_test
+tests/xsettings_test: tests/xsettings_test.c xsettings.c xsettings.h
+	${CC} -std=c99 -pedantic -Wall -Os -o $@ tests/xsettings_test.c xsettings.c
+
+test: tests/barparse_test tests/deskicon_test tests/xsettings_test
 	./tests/barparse_test
 	./tests/deskicon_test
+	./tests/xsettings_test
 	./tests/check-status-ids.sh
 	./tests/check-pill-radius.sh
 	./tests/show-desktop-check.sh
@@ -53,12 +57,12 @@ smoke: dwm
 	./tests/ewmh-state-check.sh
 
 clean:
-	rm -f dwm ${OBJ} status-ids.h contrib/status-ids.sh dwm-${VERSION}.tar.gz tests/barparse_test tests/deskicon_test
+	rm -f dwm ${OBJ} status-ids.h contrib/status-ids.sh dwm-${VERSION}.tar.gz tests/barparse_test tests/deskicon_test tests/xsettings_test
 
 dist: clean
 	mkdir -p dwm-${VERSION}
 	cp -R LICENSE Makefile README config.h config.mk\
-		barparse.h deskicon.h status-ids.def dwm.1 drw.h util.h ${SRC} dwm.png transient.c dwm-${VERSION}
+		barparse.h deskicon.h xsettings.h status-ids.def dwm.1 drw.h util.h ${SRC} dwm.png transient.c dwm-${VERSION}
 	tar -cf dwm-${VERSION}.tar dwm-${VERSION}
 	gzip dwm-${VERSION}.tar
 	rm -rf dwm-${VERSION}

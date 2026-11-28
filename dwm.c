@@ -55,6 +55,7 @@
 #include "deskicon.h"
 #include "drw.h"
 #include "util.h"
+#include "xsettings.h"
 
 /* macros */
 #define BUTTONMASK (ButtonPressMask | ButtonReleaseMask)
@@ -425,10 +426,16 @@ static void setwmstate(Client *c, Atom state, int on);
 static int hasatomprop(Client *c, Atom prop, Atom val);
 static Picture geticonprop(Window w, unsigned int *icw, unsigned int *ich,
                            unsigned int alpha, int target);
+static Picture loadiconimage(Imlib_Image im, unsigned int alpha, int target,
+                             unsigned int *icw, unsigned int *ich);
 static Picture loadiconfile(const char *path, unsigned int alpha, int target,
                             unsigned int *icw, unsigned int *ich);
 static Picture getdesktopicon(Client *c, unsigned int alpha, int target,
                               unsigned int *icw, unsigned int *ich);
+static Picture geticonhints(Client *c, unsigned int alpha, int target,
+                            unsigned int *icw, unsigned int *ich);
+static Picture geticon(Client *c, unsigned int alpha, int target,
+                       unsigned int *icw, unsigned int *ich);
 static int getrootptr(int *x, int *y);
 static long getstate(Window w);
 static long getstateprop(Window w, const char *name, long *out, long maxvals);
@@ -4062,23 +4069,24 @@ Picture geticonprop(Window win, unsigned int *picw, unsigned int *pich,
   return ret;
 }
 
-/* the .desktop fallback: load a client icon from an image file at the target
-   size, convert it to the same premultiplied ARGB form geticonprop() builds
-   and hand it to the same resizer. None when the file is missing, unreadable
-   or not an image Imlib2 understands. */
-static Picture loadiconfile(const char *path, unsigned int alpha, int target,
-                            unsigned int *icw, unsigned int *ich) {
-  Imlib_Image im, scaled;
+/* turn an Imlib image into a client icon at the target size, in the same
+   premultiplied ARGB form geticonprop() builds, and free the image. None when
+   the image is unusable. */
+static Picture loadiconimage(Imlib_Image im, unsigned int alpha, int target,
+                             unsigned int *icw, unsigned int *ich) {
+  Imlib_Image scaled;
   DATA32 *src, *buf;
   uint32_t w, h, cw, ch, i, sz;
   Picture pic;
 
   *icw = *ich = 0;
-  if (!path || !*path || target <= 0)
-    return None;
-  im = imlib_load_image(path);
   if (!im)
     return None;
+  if (target <= 0) {
+    imlib_context_set_image(im);
+    imlib_free_image_and_decache();
+    return None;
+  }
   imlib_context_set_image(im);
   imlib_image_set_has_alpha(1);
   w = (uint32_t)imlib_image_get_width();
@@ -4127,6 +4135,49 @@ static Picture loadiconfile(const char *path, unsigned int alpha, int target,
   return pic;
 }
 
+/* the .desktop fallback: load a client icon from an image file at the target
+   size. None when the file is missing, unreadable or not an image Imlib2
+   understands. */
+static Picture loadiconfile(const char *path, unsigned int alpha, int target,
+                            unsigned int *icw, unsigned int *ich) {
+  Imlib_Image im;
+
+  *icw = *ich = 0;
+  if (!path || !*path || target <= 0)
+    return None;
+  im = imlib_load_image(path);
+  if (!im)
+    return None;
+  return loadiconimage(im, alpha, target, icw, ich);
+}
+
+/* Net/IconThemeName from the root _XSETTINGS_SETTINGS property. Read once
+   after a successful lookup, so an xsettingsd that starts late is still
+   picked up; empty means "fall back to the GTK settings files". */
+static const char *xsetting_theme(void) {
+  static Atom xs;
+  static char theme[256];
+  static int loaded;
+  int format;
+  unsigned long n, extra;
+  unsigned char *data = NULL;
+  Atom actual;
+
+  if (loaded)
+    return theme;
+  if (!xs)
+    xs = XInternAtom(dpy, "_XSETTINGS_SETTINGS", False);
+  if (XGetWindowProperty(dpy, root, xs, 0L, LONG_MAX, False, AnyPropertyType,
+                         &actual, &format, &n, &extra, &data) == Success &&
+      data && format == 8) {
+    if (xsettings_string(data, n, "Net/IconThemeName", theme, sizeof theme))
+      loaded = 1;
+  }
+  if (data)
+    XFree(data);
+  return loaded ? theme : "";
+}
+
 /* the .desktop icon for c at one target size: resolve the entry's Icon=
    (absolute path or a themed name) and load it. None when the class has no
    usable entry or the file cannot be decoded. */
@@ -4134,9 +4185,57 @@ static Picture getdesktopicon(Client *c, unsigned int alpha, int target,
                               unsigned int *icw, unsigned int *ich) {
   char path[1024];
 
-  if (!deskicon_lookup(c->class, c->instance, target, path, sizeof path))
+  if (!deskicon_lookup(c->class, c->instance, target, xsetting_theme(), path,
+                       sizeof path))
     return None;
   return loadiconfile(path, alpha, target, icw, ich);
+}
+
+/* ICCCM WM_HINTS icon: older clients publish icon_pixmap/icon_mask instead of
+   _NET_WM_ICON. The pixmap is copied through Imlib2's drawable path and then
+   goes through the same scaling/premultiply step as every other source. */
+static Picture geticonhints(Client *c, unsigned int alpha, int target,
+                            unsigned int *icw, unsigned int *ich) {
+  XWMHints *hints;
+  Picture pic = None;
+
+  *icw = *ich = 0;
+  hints = XGetWMHints(dpy, c->win);
+  if (!hints)
+    return None;
+  if ((hints->flags & IconPixmapHint) && hints->icon_pixmap != None) {
+    Window r;
+    int x, y;
+    unsigned int w, h, bw, depth;
+    Imlib_Image im;
+
+    if (XGetGeometry(dpy, hints->icon_pixmap, &r, &x, &y, &w, &h, &bw,
+                     &depth) &&
+        w > 0 && h > 0 && w < 4096 && h < 4096) {
+      imlib_context_set_drawable(hints->icon_pixmap);
+      im = imlib_create_image_from_drawable(hints->icon_mask, 0, 0, (int)w,
+                                            (int)h, 0);
+      if (im)
+        pic = loadiconimage(im, alpha, target, icw, ich);
+    }
+  }
+  XFree(hints);
+  return pic;
+}
+
+/* a client icon at one target size: the themed .desktop icon first for
+   consistency across a themed desktop, then the window's own _NET_WM_ICON,
+   then the older ICCCM WM_HINTS icon. None when every source has nothing. */
+static Picture geticon(Client *c, unsigned int alpha, int target,
+                       unsigned int *icw, unsigned int *ich) {
+  Picture pic = getdesktopicon(c, alpha, target, icw, ich);
+
+  if (pic)
+    return pic;
+  pic = geticonprop(c->win, icw, ich, alpha, target);
+  if (pic)
+    return pic;
+  return geticonhints(c, alpha, target, icw, ich);
 }
 
 int getrootptr(int *x, int *y) {
@@ -5419,7 +5518,11 @@ void propertynotify(XEvent *e) {
     }
     case XA_WM_HINTS:
       updatewmhints(c);
+      /* the hint may carry a new ICCCM icon, so rebuild it and repaint */
+      c->icon_alpha = 0;
+      updateicon(c);
       drawbars();
+      drawtitle(c);
       break;
     }
     if (ev->atom == XA_WM_NAME || ev->atom == netatom[NetWMName]) {
@@ -6011,6 +6114,11 @@ void setup(void) {
   sh = DisplayHeight(dpy, screen);
   root = RootWindow(dpy, screen);
   xinitvisual();
+  /* WM_HINTS icon pixmaps are copied through Imlib2's drawable path, which
+     needs the X connection and the default visual/colormap */
+  imlib_context_set_display(dpy);
+  imlib_context_set_visual(DefaultVisual(dpy, screen));
+  imlib_context_set_colormap(DefaultColormap(dpy, screen));
   /* flat bar only on a real 24-bit visual; anything else keeps the
      separate-systray path even with the switch on */
   flatbar = bar_mode == BarModeFlat && depth == 24;
@@ -7688,26 +7796,18 @@ void updateicon(Client *c) {
   c->icon_alpha = new_alpha;
   c->tabicon_size = tabsz;
   c->titleicon_size = titlesz;
-  /* icon source order: the client's own _NET_WM_ICON, then the Icon= of its
-     .desktop entry (clients such as WeChat and xterm publish no icon at all),
-     then, for tabs only, tab_icon_path in tabicon_get(). Each slot asks for
-     its own size so themed icons can pick the closest file per surface. */
-  c->icon = geticonprop(c->win, &c->icw, &c->ich, new_alpha, ICONSIZE);
-  if (!c->icon)
-    c->icon = getdesktopicon(c, new_alpha, ICONSIZE, &c->icw, &c->ich);
-  if (tabsz) {
-    c->tabicon = geticonprop(c->win, &c->tabicw, &c->tabich, new_alpha, tabsz);
-    if (!c->tabicon)
-      c->tabicon =
-          getdesktopicon(c, new_alpha, tabsz, &c->tabicw, &c->tabich);
-  }
-  if (titlesz > 0) {
-    c->titleicon = geticonprop(c->win, &c->titleicw, &c->titleich, new_alpha,
-                               titlesz);
-    if (!c->titleicon)
-      c->titleicon =
-          getdesktopicon(c, new_alpha, titlesz, &c->titleicw, &c->titleich);
-  }
+  /* the themed .desktop icon wins over the client's own _NET_WM_ICON and
+     ICCCM WM_HINTS icon so all windows of an app share its theme icon;
+     clients such as WeChat and xterm publish no _NET_WM_ICON, so the
+     .desktop fallback and, for tabs only, tab_icon_path in tabicon_get()
+     still matter. Each slot asks for its own size so themed icons can pick
+     the closest file. */
+  c->icon = geticon(c, new_alpha, ICONSIZE, &c->icw, &c->ich);
+  if (tabsz)
+    c->tabicon = geticon(c, new_alpha, tabsz, &c->tabicw, &c->tabich);
+  if (titlesz > 0)
+    c->titleicon =
+        geticon(c, new_alpha, titlesz, &c->titleicw, &c->titleich);
 }
 
 

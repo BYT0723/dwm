@@ -6,6 +6,7 @@ status-ids.h
 contrib/status-ids.sh
 tests/barparse_test
 tests/deskicon_test
+tests/xsettings_test
 tests/.smoke-bar*.png
 
 # planning docs for the bar work, kept local on purpose

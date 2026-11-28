@@ -438,21 +438,21 @@ int main(void) {
     setenv("XDG_DATA_DIRS", empty, 1);
     deskicon_clear_cache();
 
-    CHECK(deskicon_lookup("wechat", "wechat", 0, path, sizeof path) == 1 &&
+    CHECK(deskicon_lookup("wechat", "wechat", 0, NULL, path, sizeof path) == 1 &&
               strcmp(path, icon) == 0,
           "cache: first lookup finds %s", icon);
     CHECK(unlink(file) == 0, "cache: remove desktop file");
-    CHECK(deskicon_lookup("wechat", "wechat", 0, path, sizeof path) == 1,
+    CHECK(deskicon_lookup("wechat", "wechat", 0, NULL, path, sizeof path) == 1,
           "cache: hit survives the file disappearing");
     deskicon_clear_cache();
-    CHECK(deskicon_lookup("wechat", "wechat", 0, path, sizeof path) == 0,
+    CHECK(deskicon_lookup("wechat", "wechat", 0, NULL, path, sizeof path) == 0,
           "cache: cleared hit is re-resolved to a miss");
     snprintf(buf, sizeof buf, "[Desktop Entry]\nIcon=%s\n", icon);
     CHECK(writefile(file, buf), "cache: recreate desktop file");
-    CHECK(deskicon_lookup("wechat", "wechat", 0, path, sizeof path) == 0,
+    CHECK(deskicon_lookup("wechat", "wechat", 0, NULL, path, sizeof path) == 0,
           "cache: miss survives the file appearing");
     deskicon_clear_cache();
-    CHECK(deskicon_lookup("wechat", "wechat", 0, path, sizeof path) == 1,
+    CHECK(deskicon_lookup("wechat", "wechat", 0, NULL, path, sizeof path) == 1,
           "cache: cleared miss is re-resolved to a hit");
 
     if (oldh)
@@ -467,7 +467,7 @@ int main(void) {
   }
 
   { /* lookup() reads the theme from the GTK settings and caches per size */
-    char home[2048], apps[2048], settings[4096], p16[2048], p48[2048];
+    char home[2048], apps[2048], settings[4096], p16[2048], p32[2048], p48[2048];
     char path[2048] = "";
     const char *oh = getenv("XDG_DATA_HOME");
     const char *od = getenv("XDG_DATA_DIRS");
@@ -490,6 +490,8 @@ int main(void) {
                  sizeof p16, "x");
     fixture_file(home, "icons/TestTheme/48x48/apps/pick.png", p48,
                  sizeof p48, "x");
+    fixture_file(home, "icons/OtherTheme/32x32/apps/pick.png", p32,
+                 sizeof p32, "x");
 
     snprintf(oldhome, sizeof oldhome, "%s", oh ? oh : "");
     snprintf(olddirs, sizeof olddirs, "%s", od ? od : "");
@@ -499,15 +501,22 @@ int main(void) {
     setenv("HOME", home, 1);
     deskicon_clear_cache();
 
-    CHECK(deskicon_lookup("pick", "pick", 16, path, sizeof path) == 1 &&
+    CHECK(deskicon_lookup("pick", "pick", 16, NULL, path, sizeof path) == 1 &&
               strcmp(path, p16) == 0,
           "settings: size 16 picks the 16px icon");
-    CHECK(deskicon_lookup("pick", "pick", 48, path, sizeof path) == 1 &&
+    CHECK(deskicon_lookup("pick", "pick", 48, NULL, path, sizeof path) == 1 &&
               strcmp(path, p48) == 0,
           "settings: size 48 picks the 48px icon");
-    CHECK(deskicon_lookup("pick", "pick", 16, path, sizeof path) == 1 &&
+    CHECK(deskicon_lookup("pick", "pick", 16, NULL, path, sizeof path) == 1 &&
               strcmp(path, p16) == 0,
           "settings: size is part of the cache key");
+    CHECK(deskicon_lookup("pick", "pick", 32, "OtherTheme", path,
+                          sizeof path) == 1 &&
+              strcmp(path, p32) == 0,
+          "settings: explicit theme overrides the GTK settings");
+    CHECK(deskicon_lookup("pick", "pick", 32, NULL, path, sizeof path) == 1 &&
+              strcmp(path, p48) == 0,
+          "settings: NULL theme falls back to the GTK settings");
 
     if (oh)
       setenv("XDG_DATA_HOME", oldhome, 1);

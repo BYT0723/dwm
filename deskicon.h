@@ -18,10 +18,12 @@
  * ignored. Plain pixmap directories next to the icon roots are the last
  * resort. Size <= 0 disables named-icon resolution.
  *
- * deskicon_lookup() is deskicon_find() over the XDG application/icon dirs and
- * the theme named by the GTK settings (default hicolor), with a per-class and
- * per-size cache so focus changes do not rescan the directories. The cache
- * also stores misses; deskicon_clear_cache() drops it and re-reads the theme. */
+ * deskicon_lookup() is deskicon_find() over the XDG application/icon dirs.
+ * Its theme argument is the caller's authoritative theme (XSettings); when it
+ * is NULL or empty the GTK settings files are read instead (default hicolor).
+ * Results are cached per class, instance, size and theme so focus changes do
+ * not rescan the directories. The cache also stores misses;
+ * deskicon_clear_cache() drops it and re-reads the settings files. */
 
 typedef struct {
   const char *const *apps; /* application dirs, local first */
@@ -35,7 +37,7 @@ typedef struct {
 int deskicon_find(const DeskiconSource *src, const char *class,
                   const char *instance, char *path, size_t pathlen);
 int deskicon_lookup(const char *class, const char *instance, int size,
-                    char *path, size_t pathlen);
+                    const char *theme, char *path, size_t pathlen);
 void deskicon_clear_cache(void);
 
 #endif
