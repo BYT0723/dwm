@@ -5265,8 +5265,10 @@ void manage(Window w, XWindowAttributes *wa, int mapped) {
   updateclientlist();
   if (HIDDEN(c))
     setwmstate(c, netatom[NetWMStateHidden], 1);
-  else
+  else {
     setclientstate(c, NormalState);
+    setwmstate(c, netatom[NetWMStateHidden], 0);
+  }
   if (c->mon == selmon)
     unfocus(selmon->sel, 0);
   c->mon->sel = c;
@@ -5318,6 +5320,7 @@ void maprequest(XEvent *e) {
     drawtitle(c);
     c->hidden = 0;
     setclientstate(c, NormalState);
+    setwmstate(c, netatom[NetWMStateHidden], 0);
     updateicon(c);
     arrange(c->mon);
     drawbars();
@@ -6864,15 +6867,15 @@ void toggleview(const Arg *arg, unsigned int event) {
     takepreview();
     selmon->tagset[selmon->seltags] = newtagset;
 
-    if (newtagset == ~0) {
+    if (newtagset == TAGMASK) {
       selmon->pertag->prevtag = selmon->pertag->curtag;
       selmon->pertag->curtag = 0;
-    }
-
-    /* test if the user did not select the same tag */
-    if (!(newtagset & 1 << (selmon->pertag->curtag - 1))) {
+    } else if (selmon->pertag->curtag == 0 ||
+               !(newtagset & 1u << (selmon->pertag->curtag - 1))) {
+      /* the current tag is gone or 0 means "all tags": fall back to the
+         first tag still selected */
       selmon->pertag->prevtag = selmon->pertag->curtag;
-      for (i = 0; !(newtagset & 1 << i); i++)
+      for (i = 0; !(newtagset & 1u << i); i++)
         ;
       selmon->pertag->curtag = i + 1;
     }
@@ -8207,11 +8210,13 @@ int main(int argc, char *argv[]) {
     Client *c;
     for (m = mons; m; m = m->next)
       for (c = m->clients; c; c = c->next) {
+        unsigned long monnum = (unsigned long)m->num;
+        unsigned long tag = c->tags;
         unsigned long fl = c->isfloating;
         unsigned long fstate[7] = {c->isfullscreen, c->oldx, c->oldy, c->oldw,
                                    c->oldh, c->oldstate, c->oldbw};
-        setstateprop(c->win, da, (unsigned long *)&m->num, 1);
-        setstateprop(c->win, dta, (unsigned long *)&c->tags, 1);
+        setstateprop(c->win, da, &monnum, 1);
+        setstateprop(c->win, dta, &tag, 1);
         setstateprop(c->win, dfa, &fl, 1);
         setstateprop(c->win, dfs, fstate, c->isfullscreen ? 7 : 0);
       }

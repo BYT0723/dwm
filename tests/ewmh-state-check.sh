@@ -115,6 +115,86 @@ else
   info "leaving fullscreen clears the state"
 fi
 
+# Mapping a managed client that dwm marked hidden must drop the HIDDEN atom
+# again, both on the maprequest() replay branch and after a withdraw the WM
+# has already unmanaged (the manage() path used by tray apps on restore).
+xdotool key --clearmodifiers super+shift+h
+sleep 0.4
+s=$(state)
+if has "$s" "_NET_WM_STATE_HIDDEN"; then
+  info "hidden precondition: HIDDEN is set before remapping"
+else
+  err "hidden precondition failed, HIDDEN missing: $s"
+fi
+
+expect_visible() {
+  s=$(state)
+  if has "$s" "_NET_WM_STATE_HIDDEN"; then
+    err "$1 kept the stale HIDDEN atom: $s"
+  else
+    info "$1 clears HIDDEN"
+  fi
+  wmstate=$(xprop -id "$wid" WM_STATE 2>/dev/null || true)
+  if has "$wmstate" "Normal"; then
+    info "$1 restores Normal WM_STATE"
+  else
+    err "WM_STATE is not Normal after $1: $wmstate"
+  fi
+}
+
+if command -v python3 >/dev/null 2>&1 &&
+   python3 -c 'import Xlib' >/dev/null 2>&1; then
+  # Replay branch: the client window stays mapped server-side, so synthesize
+  # the MapRequest a real remap would deliver to a still-managed client.
+  python3 - "$wid" <<'PY'
+import sys
+from Xlib import X, display
+from Xlib.protocol import event as xevent
+
+d = display.Display()
+root = d.screen().root
+win = d.create_resource_object('window', int(sys.argv[1], 0))
+root.send_event(xevent.MapRequest(parent=root, window=win),
+                event_mask=X.SubstructureRedirectMask | X.SubstructureNotifyMask)
+d.sync()
+PY
+  sleep 0.5
+  expect_visible "replayed map request"
+
+  # Withdraw branch: unmap plus a synthetic UnmapNotify (XWithdrawWindow
+  # semantics), then map the window again through the server.
+  xdotool windowactivate "$wid" >/dev/null 2>&1 || true
+  sleep 0.3
+  xdotool key --clearmodifiers super+shift+h
+  sleep 0.4
+  s=$(state)
+  if has "$s" "_NET_WM_STATE_HIDDEN"; then
+    info "withdraw precondition: HIDDEN is set before the withdraw"
+  else
+    err "withdraw precondition failed, HIDDEN missing: $s"
+  fi
+  python3 - "$wid" <<'PY'
+import sys
+from Xlib import X, display
+from Xlib.protocol import event as xevent
+
+d = display.Display()
+root = d.screen().root
+win = d.create_resource_object('window', int(sys.argv[1], 0))
+win.unmap()
+d.sync()
+root.send_event(xevent.UnmapNotify(window=win, event=root, from_configure=0),
+                event_mask=X.SubstructureRedirectMask | X.SubstructureNotifyMask)
+d.sync()
+PY
+  sleep 0.5
+  xdotool windowmap "$wid" >/dev/null 2>&1 || true
+  sleep 0.6
+  expect_visible "remap after a withdraw"
+else
+  info "SKIP: python3-xlib not installed; remap cases not exercised"
+fi
+
 # show-desktop is a hold: 1 while held, 0 after release
 xdotool keydown super+shift+d
 sleep 0.4
