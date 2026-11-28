@@ -2,6 +2,11 @@
 
 Status: implemented
 
+Status note: the `exec -a` mechanism mentioned below was wrong — it only
+rewrites `argv[0]`, and GTK still reports `yad`/`Yad`. `~/.dwm/dwm-tray.sh`
+now passes yad's `--name`/`--class` (`dwm-tray-<key>`), which is what actually
+lands in WM_CLASS. The rest of this record stands.
+
 ## Objective
 
 `~/.dwm` moved its indicator icons (mail, rss, notify, proxy, screencast,

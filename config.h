@@ -212,10 +212,10 @@ static const unsigned int tray_pinning            = 1;  /* 0: sloppy systray fol
 static const unsigned int tray_spacing            = 4;  /* systray spacing */
 static const          int tray_pinning_fail_first = 1;  /* 1: if pinning fails, display systray on the first monitor, False: display systray on the last monitor*/
 static const          int tray_pad                = 5;
-/* ~/.dwm/dwm-tray.sh starts each status icon with `exec -a dwm-tray-<key>`,
- * so every one of them docks with its own WM_CLASS: list them here one by
- * one, in the order they should appear (unlisted clients fall back to the
- * "..." slot) */
+/* ~/.dwm/dwm-tray.sh passes yad `--name/--class=dwm-tray-<key>` (exec -a only
+ * changes argv[0], not WM_CLASS), so every status icon docks under its own
+ * class: list them here one by one, in the order they should appear (unlisted
+ * clients fall back to the "..." slot) */
 static const         char *tray_order[]           = {
   "dwm-tray-mail", "dwm-tray-rss", "dwm-tray-notify",
   "fcitx", "...",
