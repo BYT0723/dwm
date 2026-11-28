@@ -4002,8 +4002,9 @@ void setwmstate(Client *c, Atom state, int on) {
 }
 
 static uint32_t prealpha(uint32_t p, uint32_t custom_alpha) {
-  // min(pixel alpha, custom alpha)
-  uint8_t a = MIN(p >> 24u, custom_alpha);
+  // min(pixel alpha, custom alpha); keep a 32-bit so the shift below is
+  // unsigned (uint8_t would promote to int and overflow for a >= 128)
+  uint32_t a = MIN(p >> 24u, custom_alpha);
   uint32_t rb = (a * (p & 0xFF00FFu)) >> 8u;
   uint32_t g = (a * (p & 0x00FF00u)) >> 8u;
   return (rb & 0xFF00FFu) | (g & 0x00FF00u) | (a << 24u);
