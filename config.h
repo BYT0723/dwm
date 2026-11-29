@@ -220,7 +220,7 @@ static const         char *tray_order[]           = {
   "dwm-tray-mail", "dwm-tray-rss", "dwm-tray-notify",
   "fcitx", "...",
   "dwm-tray-screencast", "dwm-tray-mpd", "dwm-tray-docker", "dwm-tray-proxy",
-  "udiskie", "easyeffects", "blueman", "pasystray", "nm-applet", "mate-power-manager", NULL
+  "easyeffects", "udiskie", "blueman", "pasystray", "nm-applet", "mate-power-manager", NULL
 };
 
 /* bar modules: items are grouped into three zones and each zone is filled
