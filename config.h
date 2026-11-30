@@ -357,7 +357,7 @@ static const unsigned int tab_icon_stroke = 2;
  * foreground, 50 gives a softer mid-tone; TabModeIconTitle always uses 100. */
 static const unsigned int tab_icon_stroke_mix = 50;
 
-static const char tab_icon_path[] = "$HOME/.dwm/tab-fallback.png";  /* last resort when every client and desktop source misses; missing file = no icon */
+static const char tab_icon_path[] = "$HOME/.dwm/assets/tab-fallback.png";  /* last resort when every client and desktop source misses; missing file = no icon */
 
 /* titlebar: per-client decorations */
 static                int title_show      = 1;          /* 0 means no titlebar, 1 shows a per-client titlebar (height = font height + 2 * title_pad) */
