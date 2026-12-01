@@ -338,8 +338,8 @@ static const TabSize tab_size = TabFit;
  * TabMarkDot:    a filled dot under it (tab_dot px); hidden clients get a
  *                hollow one instead
  * TabMarkNone:   no icon mark; the pill and the hidden alpha still show state
- * TabModeIconTitle only strokes an icon under TabMarkStroke, and never draws
- * a dot. */
+ * Only TabModeIcons reads this: TabModeIconTitle already marks selection with
+ * the pill colour and never strokes the icon or draws a dot. */
 typedef enum { TabMarkStroke, TabMarkDot, TabMarkNone } TabMark;
 static TabMark tab_mark = TabMarkStroke;
 
@@ -348,13 +348,14 @@ static TabMark tab_mark = TabMarkStroke;
  * tab_mark (not this value) decides whether a dot is drawn at all. */
 static const unsigned int tab_dot = 2;
 
-/* TabMarkStroke only: halo width in px (1..2). The halo follows the icon's own
- * alpha, so it hugs the artwork instead of boxing the cell. */
+/* TabModeIcons only, with TabMarkStroke: halo width in px (1..2). The halo
+ * follows the icon's own alpha, so it hugs the artwork instead of boxing the
+ * cell. */
 static const unsigned int tab_icon_stroke = 2;
 
 /* TabModeIcons only: percent of the halo colour taken from the pill's
  * foreground, the rest mixed toward its background. 100 keeps the raw
- * foreground, 50 gives a softer mid-tone; TabModeIconTitle always uses 100. */
+ * foreground, 50 gives a softer mid-tone. */
 static const unsigned int tab_icon_stroke_mix = 50;
 
 static const char tab_icon_path[] = "$HOME/.dwm/assets/tab-fallback.png";  /* last resort when every client and desktop source misses; missing file = no icon */

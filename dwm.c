@@ -3050,9 +3050,6 @@ static void tabpaint(Monitor *m, int x, int w, Client *c) {
         contentw - minpad >= (int)(iw + ICONSPACING)) {
       cx = MAX(minpad, (contentw - tw - (int)(iw + ICONSPACING)) / 2);
       drw_text(drw, cxx, 0, contentw, bh, cx + iw + ICONSPACING, text, 0, 0);
-      if (scm == SchemeSel && tab_mark == TabMarkStroke)
-        drw_icon_stroke(drw, cxx + cx, (bh - (int)ih) / 2, iw, ih, ic,
-                        (int)tab_icon_stroke, 100); /* raw fg on a pill */
       drw_pic(drw, cxx + cx, (bh - (int)ih) / 2, iw, ih, ic);
     } else {
       cx = MAX(minpad, (contentw - tw) / 2);

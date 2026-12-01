@@ -6,6 +6,8 @@
 # 2px and the mid-tone pixels in it counted: only the focused icon's box has
 # a ring, the ring flips with Mod+j, and no ring pixel is scheme-foreground
 # white because tab_icon_stroke_mix softens it toward the pill background.
+# It then toggles to TabModeIconTitle and asserts the focused pill's icon has
+# no halo at all: that mode already marks selection with the pill colour.
 #
 # Needs Xvfb, xterm, xdotool, xwininfo, xwd and ImageMagick (convert).
 # Run: ./tests/tab-icon-stroke-check.sh [display]
@@ -167,5 +169,49 @@ elif [ "${r1:-0}" -gt "${r2:-0}" ] && [ "${g2:-0}" -gt "${g1:-0}" ]; then
 else
   fail "the stroke did not move (first green=$g1 red=$r1, second green=$g2 red=$r2)"
 fi
+
+# TabModeIconTitle marks the current window with the pill colour alone, so the
+# icon must stay unstroked. Toggle modes, find the cyan selected pill in the
+# capture, then count the raw SchemeSel foreground (dark teal #073642) in that
+# pill's icon ring: the halo would paint it there, the fix leaves cyan.
+xdotool key --clearmodifiers super+shift+b 2>/dev/null || true
+sleep 0.6
+redrawbar
+snap "$WORK/bar-title.png"
+[ -s "$WORK/bar-title.png" ] || fail "could not capture the bar in TabModeIconTitle"
+gb3=$(bbox "$WORK/bar-title.png" "$green")
+rb3=$(bbox "$WORK/bar-title.png" "$red")
+case "$gb3" in ''|*x0+*|0x*) fail "green tab icon not found in TabModeIconTitle (bbox '$gb3')" ;; esac
+case "$rb3" in ''|*x0+*|0x*) fail "red tab icon not found in TabModeIconTitle (bbox '$rb3')" ;; esac
+# SchemeSel background (cyan #2aa198) spans the focused pill only; the icon
+# inside it is the one whose halo is under test.
+cyan='(r<0.25 && g>0.55 && g<0.75 && b>0.5 && b<0.7) ? 1 : 0'
+cb=$(bbox "$WORK/bar-title.png" "$cyan")
+case "$cb" in ''|*x0+*|0x*) fail "selected tab pill not found (bbox '$cb')" ;; esac
+c_w=${cb%%x*}
+c_rest=${cb#*x}
+c_pos=${c_rest#*+}
+c_x=${c_pos%%+*}
+selbox=
+seln=0
+for box in "$gb3" "$rb3"; do
+  b_w=${box%%x*}
+  b_rest=${box#*x}
+  b_pos=${b_rest#*+}
+  b_x=${b_pos%%+*}
+  b_cx=$((b_x + b_w / 2))
+  if [ "$b_cx" -ge "$c_x" ] && [ "$b_cx" -lt $((c_x + c_w)) ]; then
+    selbox=$box
+    seln=$((seln + 1))
+  fi
+done
+[ "$seln" -eq 1 ] || fail "expected one icon in the selected pill (cyan='$cb')"
+# the halo colour in this mode: scheme[SchemeSel] foreground, forced opaque
+dark_fx='(r<0.08 && g>0.16 && g<0.27 && b>0.20 && b<0.31) ? 1 : 0'
+d3=$(ringpix "$WORK/bar-title.png" "$selbox" "$dark_fx")
+if [ "${d3:-1}" -ge 5 ]; then
+  fail "TabModeIconTitle still strokes the focused icon (dark ring pixels=$d3)"
+fi
+echo "PASS: TabModeIconTitle draws no icon stroke (dark ring pixels=$d3)"
 
 echo "ok: tab icon stroke"
