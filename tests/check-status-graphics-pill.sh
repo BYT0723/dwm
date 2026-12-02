@@ -1,15 +1,15 @@
 #!/bin/sh
 # Regression check: a graphics-only status block must keep its pixels.
 #
-# The battery block (print_battery in ~/.dwm/dwm-status-print.sh) emits only
-# ^r/^c/^f graphics and no text. The pill body fill in drawstatusseg is
-# deferred to the first text run (or PILL_CLOSE), so when the battery was the
-# only block in its pill the close-time fill painted the body over the already
-# drawn rects and the icon vanished. A text sibling hid the bug: its flush
-# happened first, before the battery was painted.
+# A graphics-only status block (for example print_battery or the Net
+# indicator) emits only ^r/^c/^f graphics and no text. The pill body fill in
+# drawstatusseg is deferred to the first text run (or PILL_CLOSE), so when the
+# graphics block was the only block in its pill the close-time fill painted
+# the body over the already drawn rects and the icon vanished. A text sibling
+# hid the bug: its flush happened first, before the graphics block was painted.
 #
 # checked here end-to-end: run dwm on a private headless X display, feed it a
-# battery-only status and a battery+text status, and require the battery's
+# graphics-only status and a text+graphics status, and require the graphics
 # outline and fill pixels on the bar in both cases.
 #
 # Run: ./tests/check-status-graphics-pill.sh [display]  (needs Xvfb, xsetroot,
@@ -31,7 +31,7 @@ T_SCREEN=1280x64x24
 t_init dwm-graphics-pill "$DISP"
 t_start_dwm
 
-# battery graphics as print_battery emits them: red outline, green charge fill
+# graphics-only block as the status writer emits it: red outline, green fill
 BAT='^c#ff0000^^r8,13,2,6^^r10,11,16,10^'
 BAT="$BAT"'^c#000000^^r11,12,14,8^'
 BAT="$BAT"'^c#00ff00^^r12,13,12,6^^d^^f32^'
@@ -44,7 +44,7 @@ count_px() {
 }
 
 fail=0
-case_battery() {
+case_graphics() {
   name=$1
   fixture=$2
 
@@ -71,10 +71,10 @@ case_battery() {
   fi
 }
 
-# battery alone in its pill: the reported bug
-case_battery battery-alone "$(printf '\002')$BAT"
-# text sibling in the same pill: the case that always worked
-case_battery battery-with-text "$(printf '\016')^c#00ffff^XX$(printf '\002')$BAT"
+# graphics-only block alone in its pill: the reported bug (Net is in bar_right)
+case_graphics graphics-alone "$(printf '\013')$BAT"
+# text sibling in the same pill: VPS text, then the Net graphics block
+case_graphics graphics-with-text "$(printf '\022')^c#00ffff^XX$(printf '\013')$BAT"
 
 [ "$fail" -eq 0 ] || exit 1
 echo "check-status-graphics-pill: ok"

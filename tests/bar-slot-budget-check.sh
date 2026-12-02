@@ -31,7 +31,7 @@ chmod +x "$HOME/.dwm/dwm-statuscmd.sh"
 t_start_dwm
 
 # one visible block per id the zones draw; text only, the geometry is what
-# matters here (the last id in bar_right is the battery)
+# matters here (the last id in bar_right is the date)
 printf '\x08cpu \x07mem \x06disk \x0bnet \x12vps \x09weather \x01date \x0eproxy \x0ampd \x02battery' >"$WORK/status"
 cat >"$WORK/setname.c" <<'EOF'
 #include <X11/Xatom.h>
@@ -76,9 +76,9 @@ sleep 0.5
 
 got=$(sort -n -u "$WORK/click.log" 2>/dev/null | tr '\n' ' ')
 echo "reachable status ids: ${got:-none}"
-if echo " $got " | grep -q ' 2 '; then
-  echo "PASS: right-zone battery block stays clickable with 24 tabs"
+if echo " $got " | grep -q ' 1 '; then
+  echo "PASS: right-zone date block stays clickable with 24 tabs"
 else
-  echo "FAIL: right-zone clicks were dropped (BAR_SLOTS too small)"
+  echo "FAIL: right-zone date clicks were dropped (BAR_SLOTS too small)"
   exit 1
 fi
