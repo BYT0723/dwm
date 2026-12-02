@@ -223,9 +223,9 @@ static const         char *tray_inline[]          = {
   "dwm-tray-mail",
   "dwm-tray-rss",
   "fcitx",
-  "blueman",
-  "pasystray",
+  "dwm-tray-screencast",
   "nm-applet",
+  "pasystray",
   "mate-power-manager",
   NULL
 };
@@ -241,6 +241,7 @@ static const         char *tray_order[]           = {
   "dwm-tray-mail",
   "dwm-tray-rss",
   "fcitx",
+  //---- fold ----
   "...",
   "dwm-tray-screencast",
   "dwm-tray-mpd",
@@ -249,8 +250,9 @@ static const         char *tray_order[]           = {
   "fold",
   "udiskie",
   "blueman",
-  "pasystray",
+  //---- fold ----
   "nm-applet",
+  "pasystray",
   "mate-power-manager",
   NULL
 };
