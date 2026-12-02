@@ -24,6 +24,7 @@ is missing from this index.
 | [SPEC-preview-option.md](SPEC-preview-option.md) | implemented | Previews are one off-by-default switch; the knob was later renamed `hover_previews`. |
 | [SPEC-rofi-windows-by-tag.md](SPEC-rofi-windows-by-tag.md) | superseded | rofi window list grouped by tag; the `Mod+w` binding and its scripts were removed, kept as history. |
 | [SPEC-show-desktop-hold.md](SPEC-show-desktop-hold.md) | implemented | Hold `Mod+Shift+d` to hide every visible client and restore on release; shared with the tags-pill peek. |
+| [SPEC-systray-fold.md](SPEC-systray-fold.md) | implemented | Folds tray icons by default into a chevron-opened flyout pane; `tray_inline[]` is the explicit bar allowlist, `tray_order[]` stays order-only (`"fold"` marks the chevron, `"..."` remains the wildcard). |
 | [SPEC-systray-merge.md](SPEC-systray-merge.md) | implemented | Merges the systray into the bar window in `BarModeFlat` (24-bit child, real X border). |
 | [SPEC-tab-icon-stroke.md](SPEC-tab-icon-stroke.md) | implemented | The current window's tab icon gets a 1px alpha-halo stroke; `tab_mark` picks the stroke, the dots (`tab_dot`) or nothing. `TabModeIconTitle`'s stroke was later removed, see [SPEC-tab-icon-title-no-stroke.md](SPEC-tab-icon-title-no-stroke.md). |
 | [SPEC-tab-icon-stroke-soft.md](SPEC-tab-icon-stroke-soft.md) | implemented | `tab_icon_stroke_mix` blends the halo halfway to the pill background so the 1px outline no longer glares. Now applies to `TabModeIcons` only. |

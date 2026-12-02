@@ -212,15 +212,47 @@ static const unsigned int tray_pinning            = 1;  /* 0: sloppy systray fol
 static const unsigned int tray_spacing            = 4;  /* systray spacing */
 static const          int tray_pinning_fail_first = 1;  /* 1: if pinning fails, display systray on the first monitor, False: display systray on the last monitor*/
 static const          int tray_pad                = 5;
-/* ~/.dwm/dwm-tray.sh passes yad `--name/--class=dwm-tray-<key>` (exec -a only
- * changes argv[0], not WM_CLASS), so every status icon docks under its own
- * class: list them here one by one, in the order they should appear (unlisted
- * clients fall back to the "..." slot) */
+/* Folding: every tray icon folds into a flyout pane by default. Only the
+ * classes in tray_inline stay in the bar; the pane is opened by the chevron
+ * in the tray row, positioned by the "fold" token in tray_order below.
+ * tray_fold = 0 restores the old all-inline tray. */
+static const          int tray_fold               = 1;
+static const unsigned int tray_pane_cols          = 3;  /* pane grid columns; 0 = auto */
+static const         char *tray_inline[]          = {
+  "dwm-tray-notify",
+  "dwm-tray-mail",
+  "dwm-tray-rss",
+  "fcitx",
+  "blueman",
+  "pasystray",
+  "nm-applet",
+  "mate-power-manager",
+  NULL
+};
+/* Draw order for every tray icon, inline and folded alike. The "fold" token
+ * is the chevron's own position: move it anywhere in this list to move the
+ * chevron. The "..." token remains the fallback rank for clients not listed
+ * here and is not a button. Folding membership is decided by tray_inline[]
+ * above, not by this list. ~/.dwm/dwm-tray.sh passes yad
+ * `--name/--class=dwm-tray-<key>` (exec -a only changes argv[0], not
+ * WM_CLASS), so each status icon docks under its own class. */
 static const         char *tray_order[]           = {
-  "dwm-tray-mail", "dwm-tray-rss", "dwm-tray-notify",
-  "fcitx", "...",
-  "dwm-tray-screencast", "dwm-tray-mpd", "dwm-tray-docker", "dwm-tray-proxy",
-  "easyeffects", "udiskie", "blueman", "pasystray", "nm-applet", "mate-power-manager", NULL
+  "dwm-tray-notify",
+  "dwm-tray-mail",
+  "dwm-tray-rss",
+  "fcitx",
+  "...",
+  "dwm-tray-screencast",
+  "dwm-tray-mpd",
+  "dwm-tray-docker",
+  "dwm-tray-proxy",
+  "fold",
+  "udiskie",
+  "blueman",
+  "pasystray",
+  "nm-applet",
+  "mate-power-manager",
+  NULL
 };
 
 /* bar modules: items are grouped into three zones and each zone is filled
@@ -453,6 +485,9 @@ static Key keys[] = {
     {MODKEY|ShiftMask,             XK_h,                     hide,           {0}},
     {MODKEY|ShiftMask,             XK_s,                     showall,        {0}},
     {MODKEY|ShiftMask,             XK_d,                     showdesktop,    {0}},
+    // systray fold pane: Mod+p toggles, Mod+Shift+p holds to peek
+    {MODKEY,                       XK_p,                     togglesystray,  {0}},
+    {MODKEY|ShiftMask,             XK_p,                     peeksystray,    {0}},
     {MODKEY|ControlMask,           XK_space,                 togglefloating, {0}},
     {MODKEY,                       XK_Return,                zoom,           {0}},
     {MODKEY,                       XK_Tab,                   view,           {0}},
@@ -502,12 +537,16 @@ static const char *statuscmd[] = {"/bin/sh", "-c", "$HOME/.dwm/dwm-statuscmd.sh 
 // WID/CLASS/TITLE/TAGS/MON in the environment; NULL or empty disables it.
 static const char *windowhook_cmd = "$HOME/.dwm/dwm-windowhook.sh";
 
-/* click can be ClkHost, ClkTagBar, ClkTagLeft, ClkLtSymbol, ClkStatusText, ClkWinTitle, ClkClientWin, ClkTitleBar, or ClkRootWin */
+/* click can be ClkHost, ClkTagBar, ClkTagLeft, ClkLtSymbol, ClkStatusText, ClkWinTitle, ClkClientWin, ClkTitleBar, ClkSystray, or ClkRootWin */
 static Button buttons[] = {
     /* click          event   mask     button          function argument */
     // hostname
     {  ClkHost,       0,      Button1, spawn,          LAUNCHCMD("apps")},
     {  ClkHost,       0,      Button3, spawn,          LAUNCHCMD("powermenu")},
+    // systray fold pane
+    {  ClkSystray,    0,      Button1, togglesystray,  {0}},
+    {  ClkSystray,    0,      Button4, togglesystray,  {0}},
+    {  ClkSystray,    0,      Button5, togglesystray,  {0}},
     // tag
     {  ClkTagBar,     0,      Button1, view,           {0}},
     {  ClkTagBar,     0,      Button3, toggleview,     {0}},

@@ -71,6 +71,7 @@ smoke: dwm
 	./tests/systray-guards-check.sh
 	./tests/systray-icon-size-check.sh
 	./tests/systray-manager-check.sh
+	./tests/systray-fold-check.sh
 	./tests/bar-slot-budget-check.sh
 	./tests/hot-restart-check.sh
 	./tests/ewmh-state-check.sh

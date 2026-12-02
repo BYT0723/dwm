@@ -59,6 +59,7 @@
 
 /* macros */
 #define BUTTONMASK (ButtonPressMask | ButtonReleaseMask)
+#define SYSTRAY_RELAYOUT_DELAY 250 /* ms before re-applying tray icon geometry */
 #define CLEANMASK(mask)                                                        \
   (mask & ~(numlockmask | LockMask) &                                          \
    (ShiftMask | ControlMask | Mod1Mask | Mod2Mask | Mod3Mask | Mod4Mask |      \
@@ -171,6 +172,7 @@ enum {
   ClkWinTitle,
   ClkClientWin,
   ClkTitleBar,
+  ClkSystray,
   ClkRootWin,
   ClkLast
 }; /* clicks */
@@ -240,6 +242,7 @@ struct Client {
   int rule_notitle; /* Rule override: 1 = never show a titlebar for this client */
   int notitle;  /* resolved: rule override OR motif/gtk self-decoration hints */
   int fromredock; /* tray icon: 1 = re-docked leftover of a previous dwm session */
+  int folded; /* tray icon: 1 = lives in the systray fold pane, 0 = inline in the bar */
   int desktop_hidden; /* 1 = hidden by showdesktop, restored on release */
 };
 
@@ -341,8 +344,12 @@ typedef struct {
 typedef struct Systray Systray;
 struct Systray {
   Window win;    /* 32-bit mode only: the separate tray window */
+  Window pane;   /* folded-icon flyout; None until the first folded dock */
+  Window btn;    /* fold chevron, a child of traywin() like the icons */
+  GC btn_gc;     /* chevron drawing context, owned with btn */
   Monitor *mon;  /* flat mode only: monitor whose barwin owns the tray */
   Client *icons;
+  int paneopen;  /* 1 = the flyout is mapped */
 };
 
 /* function declarations */
@@ -446,6 +453,23 @@ static int getrootptr(int *x, int *y);
 static long getstate(Window w);
 static long getstateprop(Window w, const char *name, long *out, long maxvals);
 static unsigned int getsystraywidth();
+static int systraybtnw(void);
+static void systraybtncreate(void);
+static void systraybtnredraw(void);
+static int systraybtnvalid(void);
+static int systrayfoldcount(void);
+static int systrayfolded(Client *i);
+static int systrayfoldrank(void);
+static Window systrayiconparent(Client *i);
+static int systrayicony(void);
+static void systraypaneclose(void);
+static void systraypanecreate(void);
+static void systraypanelayout(int mapicons, int refresh);
+static void systraypaneopen(void);
+static void systraypanesync(int refresh);
+static unsigned int systrayrowplace(Monitor *m, int x0, int y, int mapall,
+                                    int refresh);
+static unsigned int systrayrowwidth(void);
 static int gettextprop(Window w, Atom atom, char *text, unsigned int size);
 static void grabbuttons(Client *c, int focused);
 static void grabkeys(void);
@@ -514,6 +538,7 @@ static void show(const Arg *arg, unsigned int event);
 static void showall(const Arg *arg, unsigned int event);
 static void showdesktop(const Arg *arg, unsigned int event);
 static void peekdesktop(const Arg *arg, unsigned int event);
+static void peeksystray(const Arg *arg, unsigned int event);
 static void showhide(Client *c);
 static void showwin(Client *c);
 static void sigchld(int unused);
@@ -542,6 +567,7 @@ static Monitor *systraytomon(Monitor *m);
 static void tag(const Arg *arg, unsigned int event);
 static void tagmon(const Arg *arg, unsigned int event);
 static void togglebar(const Arg *arg, unsigned int event);
+static void togglesystray(const Arg *arg, unsigned int event);
 static void togglefloating(const Arg *arg, unsigned int event);
 static void togglefloatingclient(Client *c);
 static void focusmaster(const Arg *arg, unsigned int event);
@@ -731,6 +757,7 @@ static Systray *systray = NULL;
    ignores every later broadcast. The announce is therefore delayed until the
    clients have finished; see traymanagerarm(). */
 static uint64_t traytimer = 0; /* monotonic ms deadline for the announce, 0 = idle */
+static uint64_t systraytimer = 0; /* delayed relayout after a dock/open, 0 = idle */
 static void traymanagerarm(void);
 static void traymanagerfire(void);
 
@@ -969,6 +996,12 @@ void buttonpress(XEvent *e) {
     focus(NULL);
   }
 
+  /* an open flyout closes on any click outside the bar. Clicks on tray icons
+     never reach dwm, so interacting with the pane itself keeps it open. */
+  if (tray_show && systray && systray->paneopen &&
+      ev->window != selmon->barwin && ev->window != systray->btn)
+    systraypaneclose();
+
   if (ev->window == selmon->barwin) {
     hoverhide();
     if ((s = barslotat(selmon, ev->x))) {
@@ -1002,9 +1035,15 @@ void buttonpress(XEvent *e) {
     } else {
       click = ClkClientWin;
     }
+  } else if (tray_show && systray && systray->btn &&
+             ev->window == systray->btn) {
+    click = ClkSystray;
   } else if (ev->window == root) {
     hoverhide();
   }
+  /* a bar click other than the chevron also dismisses the flyout */
+  if (tray_show && systray && systray->paneopen && click != ClkSystray)
+    systraypaneclose();
   for (i = 0; i < LENGTH(buttons); i++)
     if (click == buttons[i].click &&
       buttons[i].func &&
@@ -1054,6 +1093,13 @@ void cleanup(void) {
   if (tray_show && systray) {
     while (systray->icons)
       removesystrayicon(systray->icons);
+    if (systray->btn) {
+      if (systray->btn_gc)
+        XFreeGC(dpy, systray->btn_gc);
+      XDestroyWindow(dpy, systray->btn);
+    }
+    if (systray->pane)
+      XDestroyWindow(dpy, systray->pane);
     if (!flatbar) {
       XUnmapWindow(dpy, systray->win);
       XDestroyWindow(dpy, systray->win);
@@ -3793,6 +3839,12 @@ void expose(XEvent *e) {
   Client *c;
   XExposeEvent *ev = &e->xexpose;
 
+  if (tray_show && systray && systray->btn && ev->window == systray->btn) {
+    systraybtnredraw();
+    return;
+  }
+  if (tray_show && systray && ev->window == systray->pane)
+    return; /* pane background is server-filled; icons repaint themselves */
   if (ev->count == 0 && (c = frameclient(ev->window))) {
     drawtitle(c);
     return;
@@ -4305,28 +4357,272 @@ cleanup:
   return nread;
 }
 
-unsigned int getsystraywidth() {
-  unsigned int w = 0;
+/* the one gap rule for the tray row: the bar-facing edge uses pill_gap,
+   every later item uses tray_spacing */
+static unsigned int systrayrowgap(int *first) {
+  unsigned int gap = *first ? pill_gap : tray_spacing;
+
+  *first = 0;
+  return gap;
+}
+
+/* one trailing tray_spacing keeps the tray window and the bar reservation
+   identical; empty rows reserve nothing */
+static unsigned int systrayrowend(unsigned int w) {
+  return w ? w + tray_spacing : 0;
+}
+
+/* width of the ordered tray row: pill_gap + visible icons + the fold
+   chevron + spacing + the trailing tray_spacing. This is exactly the width
+   the layout reserves, so the bar and the tray window agree. */
+static unsigned int systrayrowwidth(void) {
   Client *i;
+  unsigned int w = 0;
+  int first = 1;
+  int btnw = systraybtnw();
+
   if (!tray_show || !systray)
     return 0;
-  for (i = systray->icons; i; w += i->w + tray_spacing, i = i->next)
-    ;
-  /* the bar-facing edge is pill_gap wide, the rest keeps tray_spacing, so
-     with equal knobs this is exactly the old width */
-  return w ? w + pill_gap : 0;
+  for (i = systray->icons; i; i = i->next) {
+    if (i->folded)
+      continue;
+    w += systrayrowgap(&first);
+    w += i->w > 0 ? (unsigned int)i->w : 1;
+  }
+  if (btnw > 0) {
+    w += systrayrowgap(&first);
+    w += (unsigned int)btnw;
+  }
+  return systrayrowend(w);
+}
+
+unsigned int getsystraywidth() {
+  return systrayrowwidth();
+}
+
+/* a tray icon folds unless its class is explicitly listed in tray_inline */
+static int systrayfolded(Client *i) {
+  unsigned int k;
+
+  if (!tray_fold || !i)
+    return 0;
+  for (k = 0; tray_inline[k]; k++)
+    if (strcasecmp(tray_inline[k], i->class) == 0)
+      return 0;
+  return 1;
+}
+
+static int systrayfoldcount(void) {
+  Client *i;
+  int n = 0;
+
+  if (!tray_show || !systray)
+    return 0;
+  for (i = systray->icons; i; i = i->next)
+    if (i->folded)
+      n++;
+  return n;
+}
+
+/* index of the dedicated "fold" entry: the chevron sits at that rank among
+   the visible icons. The "..." entry stays a client wildcard/fallback. If
+   the marker is absent, the chevron goes to the right end. */
+static int systrayfoldrank(void) {
+  unsigned int i;
+
+  for (i = 0; tray_order[i]; i++)
+    if (strcmp(tray_order[i], "fold") == 0)
+      return (int)i;
+  return -1;
+}
+
+/* icon-row height/width: the same square the tray gives its icons */
+static int systraybtnw(void) {
+  int w = bh - 2 * tray_pad;
+
+  if (systrayfoldcount() <= 0)
+    return 0;
+  return w > 0 ? w : 1;
+}
+
+static int systrayicony(void) {
+  int h = bh - 2 * tray_pad;
+
+  if (h < 1)
+    h = 1;
+  return (bh - 2 * (int)bar_borderpx - h) / 2;
+}
+
+/* the chevron is a tray child, not a bar slot: create it on the same parent
+   and visual as the icons so it scrolls and hides with the tray */
+static int systraybtnvalid(void) {
+  XWindowAttributes wa;
+
+  if (!systray || !systray->btn)
+    return 0;
+  if (!XGetWindowAttributes(dpy, systray->btn, &wa)) {
+    if (systray->btn_gc)
+      XFreeGC(dpy, systray->btn_gc);
+    systray->btn = None;
+    systray->btn_gc = NULL;
+    return 0;
+  }
+  return 1;
+}
+
+static void systraybtncreate(void) {
+  XSetWindowAttributes wa;
+  XClassHint ch = {"dwm-systray-fold", "dwm-systray-fold"};
+  Visual *pv;
+  unsigned int pd;
+  Colormap pcm;
+  Window parent;
+  int w = systraybtnw();
+
+  if (!tray_show || !systray || systray->btn || w <= 0)
+    return;
+  if (!(parent = traywin()))
+    return;
+  if (flatbar) {
+    pv = visual;
+    pd = depth;
+    pcm = cmap;
+  } else {
+    pv = DefaultVisual(dpy, screen);
+    pd = (unsigned int)DefaultDepth(dpy, screen);
+    pcm = DefaultColormap(dpy, screen);
+  }
+  wa.background_pixmap = ParentRelative;
+  wa.event_mask = ButtonPressMask | ExposureMask;
+  wa.colormap = pcm;
+  systray->btn = XCreateWindow(dpy, parent, 0, 0, (unsigned int)w,
+                               (unsigned int)w, 0, pd, InputOutput, pv,
+                               CWBackPixmap | CWEventMask | CWColormap, &wa);
+  XSetClassHint(dpy, systray->btn, &ch);
+  systray->btn_gc = XCreateGC(dpy, systray->btn, 0, NULL);
+  systraybtnredraw();
+}
+
+static void systraybtnredraw(void) {
+  XPoint p[3];
+  Monitor *m;
+  int w = systraybtnw();
+  int cx, cy, half, dir;
+
+  if (!systray || !systray->btn || !systray->btn_gc || w <= 0)
+    return;
+  cx = w / 2;
+  cy = w / 2;
+  half = w / 4;
+  if (half < 2)
+    half = 2;
+  dir = systray->paneopen ? -1 : 1;
+  if ((m = systraytomon(NULL)) && !m->topbar)
+    dir = -dir;
+  p[0].x = cx - half;
+  p[0].y = cy - dir * 2;
+  p[1].x = cx;
+  p[1].y = cy + dir * 2;
+  p[2].x = cx + half;
+  p[2].y = cy - dir * 2;
+  XClearWindow(dpy, systray->btn);
+  XSetForeground(dpy, systray->btn_gc, scheme[SchemeSystray][ColFg].pixel);
+  XSetLineAttributes(dpy, systray->btn_gc, 2, LineSolid, CapButt, JoinMiter);
+  XDrawLines(dpy, systray->btn, systray->btn_gc, p, 3, CoordModeOrigin);
+  XSetLineAttributes(dpy, systray->btn_gc, 1, LineSolid, CapButt, JoinMiter);
+}
+
+/* place visible icons and the fold chevron in tray_order order. x0 is the
+   parent-relative start; returns the same total width systrayrowwidth()
+   reserved. */
+static unsigned int systrayrowplace(Monitor *m, int x0, int y, int mapall,
+                                    int refresh) {
+  XSetWindowAttributes wa;
+  Client *i;
+  unsigned int w = 0;
+  int first = 1, placed = 0, btnw = systraybtnw();
+  int foldrank = systrayfoldrank();
+
+  if (!tray_show || !systray || !m)
+    return 0;
+  if (systray->btn)
+    systraybtnvalid();
+  if (btnw > 0 && !systray->btn) {
+    systraybtncreate();
+    if (!systray->btn)
+      btnw = 0;
+  }
+  if (btnw == 0 && systray->btn) {
+    XUnmapWindow(dpy, systray->btn);
+    placed = 1;
+  }
+  for (i = systray->icons; i; i = i->next) {
+    if (i->folded)
+      continue;
+    if (!placed && btnw > 0 &&
+        (foldrank < 0 || trayrank(i->class) >= foldrank)) {
+      w += systrayrowgap(&first);
+      XMoveResizeWindow(dpy, systray->btn, x0 + (int)w, y,
+                        (unsigned int)btnw, (unsigned int)btnw);
+      if (mapall)
+        XMapRaised(dpy, systray->btn);
+      w += (unsigned int)btnw;
+      placed = 1;
+    }
+    wa.background_pixel = scheme[SchemeSystray][ColBg].pixel;
+    XChangeWindowAttributes(dpy, i->win, CWBackPixel, &wa);
+    XSetWindowBackgroundPixmap(dpy, i->win, ParentRelative);
+    if (mapall)
+      XMapRaised(dpy, i->win);
+    w += systrayrowgap(&first);
+    i->x = x0 + (int)w;
+    i->y = y;
+    XMoveResizeWindow(dpy, i->win, i->x, i->y,
+                      i->w > 0 ? (unsigned int)i->w : 1,
+                      i->h > 0 ? (unsigned int)i->h : 1);
+    if (refresh)
+      XClearArea(dpy, i->win, 0, 0, 0, 0, True);
+    w += i->w > 0 ? (unsigned int)i->w : 1;
+    if (i->mon != m)
+      i->mon = m;
+  }
+  if (!placed && btnw > 0) {
+    w += systrayrowgap(&first);
+    XMoveResizeWindow(dpy, systray->btn, x0 + (int)w, y,
+                      (unsigned int)btnw, (unsigned int)btnw);
+    if (mapall)
+      XMapRaised(dpy, systray->btn);
+    w += (unsigned int)btnw;
+  }
+  if (systray->btn)
+    systraybtnredraw();
+  return systrayrowend(w);
+}
+
+/* folded icons keep a stable pane parent; toggling only maps the pane */
+static Window systrayiconparent(Client *i) {
+  if (i && i->folded) {
+    systraypanecreate();
+    if (systray && systray->pane)
+      return systray->pane;
+  }
+  return traywin();
 }
 
 static int trayrank(const char *class) {
   unsigned int i;
-  for (i = 0; tray_order[i]; i++)
+  int fallback = -1;
+
+  for (i = 0; tray_order[i]; i++) {
+    if (strcmp(tray_order[i], "fold") == 0)
+      continue; /* the chevron marker, not a client class */
+    if (strcmp(tray_order[i], "...") == 0 && fallback < 0)
+      fallback = (int)i;
     if (strcasecmp(class, tray_order[i]) == 0)
-      return i;
-  /* unlisted: find "..." slot, otherwise end */
-  for (i = 0; tray_order[i]; i++)
-    if (strcmp(tray_order[i], "...") == 0)
-      return i;
-  return i;
+      return (int)i;
+  }
+  /* unlisted: use the "..." wildcard slot, otherwise the end */
+  return fallback >= 0 ? fallback : (int)i;
 }
 
 int gettextprop(Window w, Atom atom, char *text, unsigned int size) {
@@ -4456,15 +4752,35 @@ static int keyrepeat(XKeyEvent *kev) {
   return keys[kev->keycode / 8] & (1 << (kev->keycode % 8));
 }
 
-/* the showdesktop row in keys[] is the single source of truth: its key
-   ends the hold, its modifiers are the chord that must stay held. */
-static const Key *desktopkey(void) {
+/* the key row that owns a hold is the source of truth for its keysym and
+   modifiers; both showdesktop and the systray peek derive their chord here */
+static const Key *keyfor(void (*func)(const Arg *arg, unsigned int event)) {
   unsigned int i;
 
   for (i = 0; i < LENGTH(keys); i++)
-    if (keys[i].func == showdesktop)
+    if (keys[i].func == func)
       return &keys[i];
   return NULL;
+}
+
+/* 1 when a KeyRelease ends a hold: the bound key came up, or none of the
+   chord modifiers are still down. Autorepeat pairs are ignored. */
+static int holdreleased(XKeyEvent *ev, KeyCode code, unsigned int mod) {
+  KeySym keysym;
+  Window ro, ch;
+  int rx, ry, wx, wy;
+  unsigned int mask;
+
+  if (keyrepeat(ev))
+    return 0;
+  keysym = XKeycodeToKeysym(dpy, (KeyCode)ev->keycode, 0);
+  if (ev->keycode == code)
+    return 1;
+  if (IsModifierKey(keysym) &&
+      XQueryPointer(dpy, root, &ro, &ch, &rx, &ry, &wx, &wy, &mask) &&
+      !(CLEANMASK(mask) & CLEANMASK(mod)))
+    return 1;
+  return 0;
 }
 
 /* press phase: hide every visible client on selmon; 0 when there was
@@ -4586,14 +4902,13 @@ static void desktopevent(XEvent *ev) {
    modifier release does not end it early. */
 void showdesktop(const Arg *arg, unsigned int event) {
   XEvent ev;
-  KeySym keysym;
   const Key *row;
   KeyCode code;
 
   (void)arg;
   if (event != KeyPressMask)
     return;
-  row = desktopkey();
+  row = keyfor(showdesktop);
   if (!row)
     return;
   code = XKeysymToKeycode(dpy, row->keysym);
@@ -4608,19 +4923,8 @@ void showdesktop(const Arg *arg, unsigned int event) {
     XMaskEvent(dpy, KeyPressMask | KeyReleaseMask | ExposureMask |
                         SubstructureRedirectMask, &ev);
     if (ev.type == KeyRelease) {
-      if (keyrepeat(&ev.xkey))
-        continue;
-      keysym = XKeycodeToKeysym(dpy, (KeyCode)ev.xkey.keycode, 0);
-      if (ev.xkey.keycode == code)
+      if (holdreleased(&ev.xkey, code, row->mod))
         break;
-      if (IsModifierKey(keysym)) {
-        Window ro, ch;
-        int rx, ry, wx, wy;
-        unsigned int mask;
-        if (XQueryPointer(dpy, root, &ro, &ch, &rx, &ry, &wx, &wy, &mask) &&
-            !(CLEANMASK(mask) & CLEANMASK(row->mod)))
-          break;
-      }
     } else {
       desktopevent(&ev);
     }
@@ -4649,6 +4953,51 @@ void peekdesktop(const Arg *arg, unsigned int event) {
   } while (ev.type != ButtonRelease);
   XUngrabPointer(dpy, CurrentTime);
   desktoprestore();
+}
+
+/* Mod+p hold-peek for the folded-icon pane: open on press, close when the
+   chord comes up. Like showdesktop, the action owns its keyboard grab so
+   keys[] stays press-only; pointer events still reach the pane icons. */
+void peeksystray(const Arg *arg, unsigned int event) {
+  XEvent ev;
+  const Key *row;
+  KeyCode code;
+  Monitor *tm;
+
+  (void)arg;
+  if (event != KeyPressMask || !tray_show || !systray)
+    return;
+  if (systrayfoldcount() <= 0)
+    return;
+  if (!(tm = systraytomon(NULL)) || !tm->showbar)
+    return;
+  if (systray->paneopen)
+    return; /* already open: nothing for a peek to restore */
+  if (!(row = keyfor(peeksystray)))
+    return;
+  code = XKeysymToKeycode(dpy, row->keysym);
+  if (!code)
+    return;
+  if (XGrabKeyboard(dpy, root, False, GrabModeAsync, GrabModeAsync,
+                    CurrentTime) != GrabSuccess)
+    return;
+  systraypaneopen();
+  if (!systray->paneopen) {
+    XUngrabKeyboard(dpy, CurrentTime);
+    return;
+  }
+  for (;;) {
+    XMaskEvent(dpy, KeyPressMask | KeyReleaseMask | ExposureMask |
+                        SubstructureRedirectMask, &ev);
+    if (ev.type == KeyRelease) {
+      if (holdreleased(&ev.xkey, code, row->mod))
+        break;
+    } else {
+      desktopevent(&ev);
+    }
+  }
+  XUngrabKeyboard(dpy, CurrentTime);
+  systraypaneclose();
 }
 
 /* Window switcher {{{ */
@@ -5290,7 +5639,8 @@ void maprequest(XEvent *e) {
   Client *i, *c;
   if (tray_show && (i = wintosystrayicon(ev->window))) {
     sendevent(i->win, netatom[Xembed], StructureNotifyMask, CurrentTime,
-              XEMBED_WINDOW_ACTIVATE, 0, traywin(), XEMBED_EMBEDDED_VERSION);
+              XEMBED_WINDOW_ACTIVATE, 0, systrayiconparent(i),
+              XEMBED_EMBEDDED_VERSION);
     updatesystray(1);
     return; /* docked icons are not regular clients; never manage them,
                or a self-mapping icon would be stolen into a frame */
@@ -5771,6 +6121,13 @@ void restack(Monitor *m) {
         wc.sibling = c->frame;
       }
   }
+  if (tray_show && systray && systray->paneopen &&
+      systraytomon(NULL) == m) {
+    if (m->sel && m->sel->isfullscreen)
+      systraypaneclose();
+    else
+      XRaiseWindow(dpy, systray->pane);
+  }
   XSync(dpy, False);
   while (XCheckMaskEvent(dpy, EnterWindowMask, &ev))
     ;
@@ -5795,12 +6152,22 @@ void run(void) {
       int t = rem > 0 ? (int)rem : 0;
       timeout = (timeout < 0) ? t : MIN(timeout, t);
     }
+    if (systraytimer) {
+      int64_t rem = (int64_t)(systraytimer - hovernow());
+      int t = rem > 0 ? (int)rem : 0;
+      timeout = (timeout < 0) ? t : MIN(timeout, t);
+    }
     int r = poll(&pfd, 1, timeout);
     /* service the tray re-broadcast on every wakeup, not only on a poll
        timeout: a busy X connection (status updates, exposes) would otherwise
        keep poll returning events and the deadline would never be reached */
     if (traytimer && (int64_t)(traytimer - hovernow()) <= 0)
       traymanagerfire();
+    if (systraytimer && (int64_t)(systraytimer - hovernow()) <= 0) {
+      systraytimer = 0;
+      if (tray_show && systray)
+        updatesystray(3);
+    }
     if (r == 0) {
       if (hoverarm)
         hoverfire();
@@ -6711,6 +7078,233 @@ static void settrayiconsize(Window w) {
                   PropModeReplace, (unsigned char *)&value, 1);
 }
 
+/* the flyout is a root child on the tray monitor's bar row; use the same
+   24-bit visual as the window that parents tray icons in this bar mode */
+static void systraypanecreate(void) {
+  XSetWindowAttributes wa;
+  XClassHint ch = {"dwm-systray-pane", "dwm-systray-pane"};
+  Visual *pv;
+  unsigned int pd;
+  Colormap pcm;
+
+  if (!tray_show || !systray || systray->pane)
+    return;
+  if (!systraytomon(NULL))
+    return; /* monitors not up yet; a later dock retries */
+  if (flatbar) {
+    pv = visual;
+    pd = depth;
+    pcm = cmap;
+  } else {
+    pv = DefaultVisual(dpy, screen);
+    pd = (unsigned int)DefaultDepth(dpy, screen);
+    pcm = DefaultColormap(dpy, screen);
+  }
+  wa.override_redirect = True;
+  wa.background_pixel = scheme[SchemeSystray][ColBg].pixel;
+  wa.border_pixel = scheme[SchemeSystray][ColBorder].pixel;
+  wa.colormap = pcm;
+  wa.event_mask = ButtonPressMask | ExposureMask;
+  systray->pane = XCreateWindow(
+      dpy, root, 0, 0, 1, 1, bar_borderpx, pd, InputOutput, pv,
+      CWOverrideRedirect | CWBackPixel | CWBorderPixel | CWColormap |
+          CWEventMask,
+      &wa);
+  XSetClassHint(dpy, systray->pane, &ch);
+  XStoreName(dpy, systray->pane, "dwm-systray-pane");
+  /* folded icons get the pane as their XEMBED manager; some clients read
+     the icon size/orientation from that parent instead of the selection
+     owner and would otherwise fall back to a 16px icon */
+  settrayiconsize(systray->pane);
+  XChangeProperty(dpy, systray->pane, netatom[NetSystemTrayOrientation],
+                  XA_CARDINAL, 32, PropModeReplace,
+                  (unsigned char *)&netatom[NetSystemTrayOrientationHorz], 1);
+}
+
+/* place the folded icons in a grid and keep the pane attached to the tray
+   corner. Icons stay children of the pane for their whole lifetime; only
+   the pane is mapped/unmapped when the chevron is toggled. */
+static void systraypanelayout(int mapicons, int refresh) {
+  Client *i;
+  Client **folded;
+  Monitor *m;
+  int n = 0, cols, rows, cellw = 1, cellh = 1, gap = tray_spacing;
+  int bw = (int)bar_borderpx;
+  int pad = tray_pad - bw;
+  int maxcols, innerw, innerh, outerw, outerh, x, y, k, r, c, roww;
+  int bx = 0, by = 0;
+  Window child;
+
+  if (!tray_show || !systray || !systray->pane)
+    return;
+  if (!(m = systraytomon(NULL)))
+    return;
+  if (pad < 0)
+    pad = 0; /* the pane border already supplies the rest of tray_pad */
+  for (i = systray->icons; i; i = i->next)
+    if (i->folded) {
+      n++;
+      if (i->w > cellw)
+        cellw = i->w;
+      if (i->h > cellh)
+        cellh = i->h;
+    }
+  if (n == 0)
+    return;
+  folded = ecalloc((size_t)n, sizeof(*folded));
+  k = 0;
+  for (i = systray->icons; i; i = i->next)
+    if (i->folded)
+      folded[k++] = i;
+  /* the flyout shows the folded set in reverse tray_order order; the bar
+     row keeps the configured order */
+  for (r = 0; r < n / 2; r++) {
+    Client *swap = folded[r];
+
+    folded[r] = folded[n - 1 - r];
+    folded[n - 1 - r] = swap;
+  }
+  cols = (int)tray_pane_cols;
+  if (cols <= 0) {
+    cols = 1;
+    while (cols * cols < n)
+      cols++;
+  }
+  if (cols > n)
+    cols = n;
+  /* fit the width first: a long row is worse than an extra row */
+  maxcols = (m->ww - 2 * sp - 2 * pad - 2 * bw + gap) / (cellw + gap);
+  if (maxcols < 1)
+    maxcols = 1;
+  if (cols > maxcols)
+    cols = maxcols;
+  rows = (n + cols - 1) / cols;
+  /* size from the actual row widths so tray_spacing is the real gap between
+     icons; a uniform max cell would add centring slack on narrow icons */
+  innerw = 0;
+  for (r = 0; r < rows; r++) {
+    roww = 0;
+    for (c = 0; c < cols && r * cols + c < n; c++) {
+      if (c)
+        roww += gap;
+      roww += folded[r * cols + c]->w > 0 ? folded[r * cols + c]->w : 1;
+    }
+    if (roww > innerw)
+      innerw = roww;
+  }
+  innerw += 2 * pad;
+  innerh = 2 * pad + rows * cellh + (rows - 1) * gap;
+  outerw = innerw + 2 * bw;
+  outerh = innerh + 2 * bw;
+  if (outerw > m->mw - 2 * sp) {
+    outerw = m->mw - 2 * sp;
+    innerw = outerw - 2 * bw;
+    if (innerw < 1)
+      innerw = 1;
+  }
+  if (outerh > m->mh) {
+    outerh = m->mh;
+    innerh = outerh - 2 * bw;
+    if (innerh < 1)
+      innerh = 1;
+  }
+  /* anchor the flyout to the chevron, not to the tray's right edge: the
+     "fold" token can put the chevron anywhere in the row */
+  if (systray->btn &&
+      XTranslateCoordinates(dpy, systray->btn, root, 0, 0, &bx, &by, &child))
+    x = bx;
+  else
+    x = m->mx + m->mw - sp - outerw;
+  y = m->topbar ? m->by + vp + bh + gap : m->by + vp - gap - outerh;
+  if (x + outerw > m->mx + m->mw - sp)
+    x = m->mx + m->mw - sp - outerw;
+  if (x < m->mx + sp)
+    x = m->mx + sp;
+  if (y < m->my)
+    y = m->my;
+  if (y + outerh > m->my + m->mh)
+    y = m->my + m->mh - outerh;
+  XMoveResizeWindow(dpy, systray->pane, x, y, (unsigned int)innerw,
+                    (unsigned int)innerh);
+  k = 0;
+  for (r = 0; r < rows; r++) {
+    x = pad;
+    y = pad + r * (cellh + gap);
+    for (c = 0; c < cols && k < n; c++, k++) {
+      i = folded[k];
+      i->x = x;
+      i->y = y + (cellh - i->h) / 2;
+      i->mon = m;
+      XMoveResizeWindow(dpy, i->win, i->x, i->y,
+                        i->w > 0 ? (unsigned int)i->w : 1,
+                        i->h > 0 ? (unsigned int)i->h : 1);
+      if (mapicons) {
+        if (i->tags) {
+          XMapRaised(dpy, i->win);
+          /* the pane may have moved or shrunk after an icon left; make the
+             surviving clients repaint their cell instead of showing stale
+             pixels (composited tray icons are especially sensitive) */
+          if (refresh)
+            XClearArea(dpy, i->win, 0, 0, 0, 0, True);
+        } else {
+          XUnmapWindow(dpy, i->win);
+        }
+      }
+      x += (i->w > 0 ? i->w : 1) + gap;
+    }
+  }
+  free(folded);
+}
+
+static void systraypaneopen(void) {
+  Monitor *m;
+
+  if (!tray_show || !systray || systray->paneopen || !systrayfoldcount())
+    return;
+  if (!(m = systraytomon(NULL)) || !m->showbar)
+    return; /* nothing to anchor to while the bar is hidden */
+  systraypanecreate();
+  if (!systray->pane)
+    return;
+  systray->paneopen = 1;
+  /* size/place first, then map the pane before its children so a client
+     gets a real MapNotify with a viewable parent and draws at the final
+     icon size on the first open, not only after a toggle */
+  systraypanelayout(0, 0);
+  XMapRaised(dpy, systray->pane);
+  systraypanelayout(1, 1);
+  systraybtnredraw();
+  systraytimer = hovernow() + SYSTRAY_RELAYOUT_DELAY;
+}
+
+static void systraypaneclose(void) {
+  if (!systray || !systray->paneopen)
+    return;
+  systray->paneopen = 0;
+  if (systray->pane)
+    XUnmapWindow(dpy, systray->pane);
+  systraybtnredraw();
+}
+
+/* keep the pane geometry and icon cells in step with the tray, and drop an
+   open pane once its last folded icon is gone */
+static void systraypanesync(int refresh) {
+  if (!systray)
+    return;
+  systraypanelayout(systray->paneopen, refresh);
+  if (systray->paneopen && !systrayfoldcount())
+    systraypaneclose();
+}
+
+void togglesystray(const Arg *arg, unsigned int event) {
+  (void)arg;
+  (void)event;
+  if (systray && systray->paneopen)
+    systraypaneclose();
+  else
+    systraypaneopen();
+}
+
 void tag(const Arg *arg, unsigned int event) {
   if (selmon->sel && arg->ui & TAGMASK) {
     Client *c = selmon->sel;
@@ -6757,6 +7351,11 @@ void togglebar(const Arg *arg, unsigned int event) {
       wc.y = tm->by + vp;
       XConfigureWindow(dpy, systray->win, CWY, &wc);
     }
+  }
+  if (tray_show && systray && systray->paneopen) {
+    Monitor *tm = systraytomon(NULL);
+    if (tm && !tm->showbar)
+      systraypaneclose();
   }
   arrange(selmon);
 }
@@ -7070,8 +7669,10 @@ void unmapnotify(XEvent *e) {
       unmanage(c, 0);
   } else if ((c = wintosystrayicon(ev->window))) {
     /* KLUDGE! sometimes icons occasionally unmap their windows, but do
-     * _not_ destroy them. We map those windows back */
-    XMapRaised(dpy, c->win);
+     * _not_ destroy them. We map those windows back. A folded icon whose
+     * pane is closed must stay unmapped, or it would fight the pane state. */
+    if (!c->folded || (systray && systray->paneopen))
+      XMapRaised(dpy, c->win);
     updatesystray(1);
   }
 }
@@ -7418,6 +8019,7 @@ void systraydock(Window w) {
   XSetWindowAttributes swa;
   XClassHint ch = {"Systray", "systray"};
   Client *c;
+  Window parent;
 
   if (!tray_show || !systray || !w)
     return;
@@ -7425,7 +8027,9 @@ void systraydock(Window w) {
      this WM already manages. Reparenting/save-setting such a window makes X
      raise BadMatch/BadAlloc, and xerror() turns an unexpected X error into a
      fatal exit: a broken tray client must never take the WM down. */
-  if (w == traywin() || w == root) {
+  if (w == traywin() || w == root ||
+      (systray && systray->pane && w == systray->pane) ||
+      (systray && systray->btn && w == systray->btn)) {
     fprintf(stderr, "dwm: ignoring systray dock of the %s window\n",
             w == root ? "root" : "tray");
     return;
@@ -7468,6 +8072,13 @@ void systraydock(Window w) {
                     PropModeReplace, (unsigned char *)c->class, strlen(c->class));
   }
 
+  c->folded = systrayfolded(c);
+  if (c->folded) {
+    systraypanecreate();
+    if (!systray->pane)
+      c->folded = 0; /* no pane yet: prefer a visible inline icon */
+  }
+
   /* a fresh dock from the app replaces the leftover scan() re-docked, so the
      old window is dropped instead of showing two icons */
   if (!c->fromredock) {
@@ -7508,12 +8119,13 @@ void systraydock(Window w) {
   XAddToSaveSet(dpy, c->win);
   XSelectInput(dpy, c->win,
                StructureNotifyMask | PropertyChangeMask | ResizeRedirectMask);
-  XReparentWindow(dpy, c->win, traywin(), 0, 0);
+  parent = systrayiconparent(c);
+  XReparentWindow(dpy, c->win, parent, 0, 0);
   swa.background_pixel = scheme[SchemeSystray][ColBg].pixel;
   XChangeWindowAttributes(dpy, c->win, CWBackPixel, &swa);
   XSetWindowBackgroundPixmap(dpy, c->win, ParentRelative);
   sendevent(c->win, netatom[Xembed], StructureNotifyMask, CurrentTime,
-            XEMBED_EMBEDDED_NOTIFY, 0, traywin(), XEMBED_EMBEDDED_VERSION);
+            XEMBED_EMBEDDED_NOTIFY, 0, parent, XEMBED_EMBEDDED_VERSION);
   XSync(dpy, False);
   XSetErrorHandler(xerror);
   setclientstate(c, NormalState);
@@ -7527,6 +8139,9 @@ void systraydock(Window w) {
   }
   /* a sorted insert can shift existing icons; force repaint like removal */
   updatesystray(3);
+  /* some clients (e.g. the SNI bridge) resize themselves just after the
+     embed handshake; re-apply geometry once they have settled */
+  systraytimer = hovernow() + SYSTRAY_RELAYOUT_DELAY;
 }
 
 #define TRAY_MANAGER_DELAY 500 /* ms before announcing the new tray owner */
@@ -7562,7 +8177,7 @@ static void updatesystraymerged(int flag) {
   XSetWindowAttributes wa;
   Client *i;
   Monitor *m = systraytomon(NULL);
-  unsigned int base, w = 0;
+  unsigned int base;
   int updatebar = flag & 1, refresh = flag & 2;
 
   if (!m || !m->barwin)
@@ -7581,33 +8196,18 @@ static void updatesystraymerged(int flag) {
     traymanagerarm();
     XSync(dpy, False);
     for (i = systray->icons; i; i = i->next) {
-      XReparentWindow(dpy, i->win, m->barwin, i->x, i->y);
       i->mon = m;
+      if (i->folded)
+        continue; /* folded icons stay in the fold pane */
+      XReparentWindow(dpy, i->win, m->barwin, i->x, i->y);
     }
+    if (systray->btn)
+      XReparentWindow(dpy, systray->btn, m->barwin, 0, 0);
     systray->mon = m;
   }
 
   base = barwininnerw(m) - getsystraywidth();
-  {
-    int first = 1;
-    for (i = systray->icons; i; i = i->next) {
-      wa.background_pixel = scheme[SchemeSystray][ColBg].pixel;
-      XChangeWindowAttributes(dpy, i->win, CWBackPixel, &wa);
-      XSetWindowBackgroundPixmap(dpy, i->win, ParentRelative);
-      XMapRaised(dpy, i->win);
-      /* the bar-facing edge is pill_gap wide; the other gaps keep
-         tray_spacing */
-      w += first ? pill_gap : tray_spacing;
-      first = 0;
-      i->x = (int)(base + w);
-      XMoveResizeWindow(dpy, i->win, i->x, i->y, i->w, i->h);
-      if (refresh)
-        XClearArea(dpy, i->win, 0, 0, 0, 0, True);
-      w += i->w;
-      if (i->mon != m)
-        i->mon = m;
-    }
-  }
+  systrayrowplace(m, (int)base, systrayicony(), 1, refresh);
   XSync(dpy, False);
 
   if (updatebar)
@@ -7617,7 +8217,6 @@ static void updatesystraymerged(int flag) {
 void updatesystray(int flag) {
   XSetWindowAttributes wa;
   XWindowChanges wc;
-  Client *i;
   Monitor *m;
   unsigned int x, w = 1, xpad = 0, ypad = 0;
   int updatebar = flag&1;
@@ -7637,6 +8236,7 @@ void updatesystray(int flag) {
     if (!systray)
       systray = ecalloc(1, sizeof(Systray));
     updatesystraymerged(flag);
+    systraypanesync(refresh_icon);
     return;
   }
   if (!systray) {
@@ -7670,39 +8270,13 @@ void updatesystray(int flag) {
     }
   }
 
-  {
-    /* the bar-facing edge is pill_gap wide (drawbar leaves the matching
-       empty gap in the bar); the other gaps keep tray_spacing */
-    int first = 1;
-    for (w = 0, i = systray->icons; i; i = i->next) {
-      int iw = i->w > 0 ? i->w : 1;
-      int ih = i->h > 0 ? i->h : 1;
-
-      if (iw > m->ww)
-        iw = m->ww;
-      if (iw < 1)
-        iw = 1;
-      wa.background_pixel = scheme[SchemeSystray][ColBg].pixel;
-      XChangeWindowAttributes(dpy, i->win, CWBackPixel, &wa);
-      XSetWindowBackgroundPixmap(dpy, i->win, ParentRelative);
-      XMapRaised(dpy, i->win);
-      w += first ? pill_gap : tray_spacing;
-      first = 0;
-      i->x = (int)w;
-      XMoveResizeWindow(dpy, i->win, i->x, i->y, (unsigned int)iw,
-                        (unsigned int)ih);
-      if (refresh_icon)
-        XClearArea(dpy, i->win, 0, 0, 0, 0, True);
-      w += (unsigned int)iw;
-      if (i->mon != m)
-        i->mon = m;
-    }
-    w = w ? w + tray_spacing : 1;
-    /* the tray is a child of the bar row: a runaway width would make the
-       ConfigureWindow below fail with BadAlloc */
-    if (w > (unsigned int)m->ww)
-      w = (unsigned int)m->ww;
-  }
+  w = systrayrowplace(m, 0, systrayicony(), 1, refresh_icon);
+  if (w == 0)
+    w = 1;
+  /* the tray is a child of the bar row: a runaway width would make the
+     ConfigureWindow below fail with BadAlloc */
+  if (w > (unsigned int)m->ww)
+    w = (unsigned int)m->ww;
   x -= w;
   XSetWindowBackground(dpy, systray->win, scheme[SchemeSystray][ColBg].pixel);
   XMoveResizeWindow(dpy, systray->win, x - xpad, m->by + ypad,
@@ -7716,8 +8290,9 @@ void updatesystray(int flag) {
   wc.sibling = m->barwin;
   XConfigureWindow(dpy, systray->win, CWX | CWY | CWWidth | CWHeight | CWSibling | CWStackMode, &wc);
   XMapWindow(dpy, systray->win);
-  XMapSubwindows(dpy, systray->win);
   XSync(dpy, False);
+
+  systraypanesync(refresh_icon);
 
   if (updatebar)
     drawbar(m);
@@ -7740,9 +8315,14 @@ void updatesystrayicongeom(Client *i, int w, int h) {
   i->h = newh;
   i->w = (int)((float)w * (float)i->h / (float)h);
   applysizehints(i, &(i->x), &(i->y), &(i->w), &(i->h), False);
-  /* force icons into the systray dimensions if they don't want to */
-  if (i->h > newh) {
-    i->w = (int)((float)i->w * (float)newh / (float)i->h);
+  /* force icons into the systray dimensions if they don't want to; clients
+     with max-height hints used to shrink below the row and look different.
+     Recompute the width from the original aspect so the forced height does
+     not stretch the icon. */
+  if (i->h < 1)
+    i->h = 1;
+  if (i->h != newh) {
+    i->w = (int)((float)w * (float)newh / (float)h);
     i->h = newh;
   }
   /* a bogus aspect must not size the icon (or the tray) past the screen */
@@ -7764,7 +8344,8 @@ void updatesystrayiconstate(Client *i, XPropertyEvent *ev) {
   if ((flags & XEMBED_MAPPED) && !i->tags) {
     i->tags = 1;
     code = XEMBED_WINDOW_ACTIVATE;
-    XMapRaised(dpy, i->win);
+    if (!i->folded || (systray && systray->paneopen))
+      XMapRaised(dpy, i->win);
     setclientstate(i, NormalState);
   } else if (!(flags & XEMBED_MAPPED) && i->tags) {
     i->tags = 0;
@@ -7774,7 +8355,7 @@ void updatesystrayiconstate(Client *i, XPropertyEvent *ev) {
   } else
     return;
   sendevent(i->win, xatom[Xembed], StructureNotifyMask, CurrentTime, code, 0,
-            traywin(), XEMBED_EMBEDDED_VERSION);
+            systrayiconparent(i), XEMBED_EMBEDDED_VERSION);
 }
 
 void show(const Arg *arg, unsigned int event) {
@@ -7967,6 +8548,12 @@ Monitor *wintomon(Window w) {
   for (m = mons; m; m = m->next)
     if (w == m->barwin)
       return m;
+  if (tray_show && systray && systray->pane && w == systray->pane &&
+      (m = systraytomon(NULL)))
+    return m;
+  if (tray_show && systray && systray->btn && w == systray->btn &&
+      (m = systraytomon(NULL)))
+    return m;
   if ((c = wintoclient(w)))
     return c->mon;
   if ((c = frameclient(w)))

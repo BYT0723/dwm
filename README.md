@@ -45,10 +45,13 @@ three-zone bar, tab pills, per-client titlebars, vanitygaps layouts, and a
   `maximize`/`fullscreen`, hide/show window set.
 - **Systray**: with configurable pinning, spacing and icon order; advertises
   `_NET_SYSTEM_TRAY_ICON_SIZE` (`bh - 2 * tray_pad`) so GTK/yad icons match
-  the bar instead of GTK's 16px default. It announces a new tray owner after a
-  short delay rather than immediately, so clients whose icon window is still
-  being recreated during a hot restart finish that teardown first and re-dock
-  instead of staying gone.
+  the bar instead of GTK's 16px default. Icons fold into a chevron-opened
+  flyout pane by default; `tray_inline` lists the classes that stay in the
+  bar; `Mod+p` toggles the pane and holding `Mod+Shift+p` peeks it. It
+  announces a new tray owner
+  after a short delay rather than immediately, so clients whose icon window
+  is still being recreated during a hot restart finish that teardown first
+  and re-dock instead of staying gone.
 - **Status protocol**: `status-ids.def` is the single source of truth. `make`
   derives `status-ids.h` (C enum) and `contrib/status-ids.sh` (shell ids);
   `make test` fails on any drift.
@@ -133,6 +136,15 @@ All user configuration lives in `config.h`, grouped by area and named
   pill shapes, same layout, real X border for picom rounding) with the systray
   merged into the bar window; `BarModeArgb` is the 32-bit ARGB bar plus a
   separate systray window.
+- **Systray**: `tray_show`, `tray_pinning`, `tray_spacing`, `tray_pad`,
+  `tray_order` (draw order for every icon; `"..."` is the unlisted fallback
+  rank, `"fold"` marks the chevron's position), `tray_inline` (the only
+  classes kept in the bar), `tray_fold` (default 1; 0 restores the old
+  all-inline tray) and `tray_pane_cols` (grid columns, default 3, 0 = auto). The
+  chevron is a tray child and handles `ClkSystray`; its
+  Button1/Button4/Button5 bindings live in `buttons[]`. Membership is
+  compile-time config: a newly installed tray app folds until its class is
+  added to `tray_inline`.
 - **Pills/tabs/titlebar**: `pill_radius`, `pill_gap`, `tab_width`, `tab_mode` (`TabModeIcons`
   default), `tab_size`, `title_*` (show/icon/align/text/buttons).
 - **Tags/rules/layouts**: `tags[]` (count only), `tag_text`, per-class `rules[]`,
@@ -151,6 +163,7 @@ Key bindings worth knowing:
 - `Mod+d` launcher, `Mod+grave` window switcher
 - `Mod+j` / `Mod+k` focus, `Mod+Shift+j` / `Mod+Shift+k` hidden-window focus
 - `Mod+Shift+h` hide, `Mod+s` show, `Mod+Shift+s` show all, `Mod+Shift+d` show desktop (hold)
+- `Mod+p` toggle the folded systray pane, `Mod+Shift+p` peek it (hold)
 - `Mod+b` bar, `Mod+Shift+b` tab mode, `Mod+Shift+t` titlebar
 - `Mod+r` / `Mod+Shift+r` mfact/cfact presets, `Mod+Shift+l` layout menu
 - `Mod+z` focusmaster, `Mod+f` maximize, `Mod+Shift+f` fullscreen

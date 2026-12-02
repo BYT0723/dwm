@@ -66,26 +66,30 @@ for sym in XGrabKeyboard XUngrabKeyboard XMaskEvent desktophide desktoprestore; 
     err "showdesktop must use $sym"
   fi
 done
+hold=$(awk '/^static int holdreleased/,/^}/' dwm.c)
+if [ -z "$hold" ]; then
+  err "dwm.c missing holdreleased(XKeyEvent *, KeyCode, unsigned int)"
+fi
 
 # 4. the hold ends on the bound key or once the chord modifiers are gone
-if printf '%s' "$body" | grep -q "ev.xkey.keycode == code" &&
-   printf '%s' "$body" | grep -q "IsModifierKey" &&
-   printf '%s' "$body" | grep -q "XQueryPointer"; then
+if [ -n "$hold" ] && printf '%s' "$hold" | grep -q "keycode == code" &&
+   printf '%s' "$hold" | grep -q "IsModifierKey" &&
+   printf '%s' "$hold" | grep -q "XQueryPointer"; then
   info "release order does not end the hold early"
 else
-  err "showdesktop must end on the bound key or its chord modifiers"
+  err "the hold helper must end on the bound key or its chord modifiers"
 fi
-if grep -q "keys\[i\].func == showdesktop" dwm.c; then
+if grep -q "keyfor(showdesktop)" dwm.c; then
   info "the showdesktop row in keys[] is the source of truth"
 else
   err "dwm.c must derive the hold chord from keys[]"
 fi
 
 # 5. auto-repeat must not end the hold
-if printf '%s' "$body" | grep -q "keyrepeat(&ev.xkey)"; then
+if [ -n "$hold" ] && printf '%s' "$hold" | grep -q "keyrepeat(ev)"; then
   info "autorepeat pairs are not a release"
 else
-  err "showdesktop must debounce autorepeat"
+  err "the hold helper must debounce autorepeat"
 fi
 guard=$(awk '/^static int keyrepeat/,/^}/' dwm.c)
 if [ -n "$guard" ] && printf '%s' "$guard" | grep -q "XQueryKeymap" &&
