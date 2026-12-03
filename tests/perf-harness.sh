@@ -11,6 +11,8 @@
 #   idle      sleep <iterations> seconds, no events: must stay at 0 ticks
 #   status    XStoreName on the root window: updatestatus -> drawbar
 #   tags      Mod+1..5 cycling: view -> arrange -> drawbar
+#   tagsmany  like tags, but with CLIENTS windows spread over tags 1..5 first,
+#             so every switch parks/unparks the hidden ones (showhide)
 #   focus     Mod+j cycling: focus -> drawbar + drawtitles
 #   switcher  open/close the overlay: switchercollect -> switcherdraw
 #   showdesktop  press/release the hold: hide (and snapshot) every visible
@@ -93,6 +95,20 @@ while [ "$n" -lt "$CLIENTS" ]; do
 done
 [ "$CLIENTS" -gt 3 ] && sleep 3
 
+# spread the clients over tags 1..5 (move the selected one, then return) so a
+# tag switch has hidden frames to park and unpark
+if [ "$SCEN" = tagsmany ]; then
+  i=0
+  while [ "$i" -lt $((CLIENTS - 1)) ]; do
+    xdotool key --clearmodifiers super+j
+    xdotool key --clearmodifiers "super+ctrl+$((i % 4 + 2))"
+    xdotool key --clearmodifiers super+1
+    sleep 0.05
+    i=$((i + 1))
+  done
+  sleep 1
+fi
+
 run_work() {
   i=0
   case "$SCEN" in
@@ -104,7 +120,7 @@ run_work() {
       i=$((i + 1))
     done
     ;;
-  tags)
+  tags|tagsmany)
     while [ "$i" -lt "$ITER" ]; do
       xdotool key --clearmodifiers "super+$((i % 5 + 1))"
       sleep 0.03
