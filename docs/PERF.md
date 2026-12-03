@@ -14,6 +14,9 @@ Synthetic, reproducible, no user session touched: `tests/perf-harness.sh`.
     does not drop the redraw. Each update runs `updatestatus -> drawbar`.
   - **tag switch**: `xdotool key super+N` cycling tags; each `view()` runs
     `arrange`/`restack` plus `drawbar`.
+  - **tagsmany**: the tag-switch workload after spreading `CLIENTS=15` windows
+    over tags 1..5 (move the selection, then return to tag 1), so every switch
+    parks and unparks the hidden frames through `showhide()`.
   - **focus**: `xdotool key super+j`; each `focus()` runs `drawbar` +
     `drawtitles`.
   - **switcher**: open/close the overlay (`super+grave`, Escape).
@@ -23,10 +26,34 @@ Synthetic, reproducible, no user session touched: `tests/perf-harness.sh`.
 - CPU = `utime + stime` of dwm **and** Xvfb from `/proc/<pid>/stat`. dwm only
   marshals requests; the rendering happens in the X server, so measuring dwm
   alone hides most of the cost. Unit = clock ticks (10 ms), median of 3 runs.
-- Self-time attribution: `perf` is blocked by `kernel.perf_event_paranoid=2`
-  here, so build with `-pg` and read the `gprof` flat profile (100 Hz
-  `ITIMER_PROF` samples + exact call counts). `GRACE=1` quits dwm through its
-  keybinding so `gmon.out` is written; `GMON_OUT_PREFIX` keeps runs apart.
+  This machine also runs a desktop session, so compare base and final within one
+  time window (interleaved); medians drift by several ticks across windows.
+- One-time setup and memory have their own probes, so the steady-state harness
+  stays untouched: `tests/perf-startup.sh` (exec -> EWMH-ready latency, idle
+  RSS/HWM, 10-window map burst) and `tests/perf-leak.sh` (ASan/LSan build,
+  drives every hot path, fails only on a leak attributed to this repo's
+  sources).
+- Self-time attribution: `perf` at `kernel.perf_event_paranoid=2` rejects
+  `--call-graph`, but flat user-space sampling works:
+  `perf record -p <pid> -e cycles:u -F 1999` then `perf report`. For exact call
+  counts build with `-pg` and read the `gprof` flat profile (100 Hz
+  `ITIMER_PROF` samples + `mcount`); `GRACE=1` quits dwm through its keybinding
+  so `gmon.out` is written, and `GMON_OUT_PREFIX` keeps runs apart. Note that
+  `-Os` inlines static helpers, so gprof self time can be attributed to the
+  wrong symbol; trust the call counts, not the per-symbol time.
+
+## Baseline audit (2026-12-04)
+
+Measured, but nothing changed: the paths were already clean or the cost is not
+worth the complexity. Numbers are medians unless noted.
+
+| Item | Result | Verdict |
+|---|---|---|
+| idle 5 s | dwm 0 / Xvfb 0 ticks | `run()` blocks in `poll()`; no busy wakeups, nothing to fix |
+| startup exec -> EWMH-ready | 41-54 ms, median 46 ms (10 runs, base and final identical within noise) | one-time cost; `perf` puts >60% in fontconfig `FcInit`/config parse + expat, dwm's own `setup()` is a minority. Not pursued |
+| RSS / HWM | idle 24.2-24.4 MB / ~24.9 MB; a 10-window map burst costs 5-7 dwm ticks | mostly Xlib/Xft/Imlib2/fontconfig residency; no reclaimable dwm growth |
+| ASan/LSan (5 clients, 100 mixed events, switcher, hold, tooltip, 2 closes, quit) | 112 B in 3 allocations, all inside fontconfig `FcInit` caches reached via `XftFontOpenName`; no allocating frame in this repo | no leak on the exercised paths; `tests/perf-leak.sh` guards it |
+| baseline ticks (3 clients, 200 iterations) | status 4/12, tags 9/45, focus 10/60, mixed 16/89, switcher 14/111, showdesktop 51/183; tagsmany (15 clients) 15/97; click 1/19 | starting point for the two entries below |
 
 ## Kept
 
@@ -39,6 +66,8 @@ Synthetic, reproducible, no user session touched: `tests/perf-harness.sh`.
 | `drw_rounded()` keeps several `(radius, height)` shapes cached | 120 tag switches, 3 clients | 170 ticks (76 + 94) | 157 ticks (68 + 89) | the bar draws caps at `(tabr, bh)` and, with `TabModeIcons`, the selection dot at `(tabseldot, 2*tabseldot)`; the single-entry cache was evicted and its `AA_SAMPLES^2` masks rebuilt every redraw |
 | `statusparse()` splits `stext` once per status update, not once per zone measure + draw | status redraw | (unmeasured) | — | removes ~3 of 4 `bar_blocks` runs per redraw; the pill build still runs per zone. Kept for clarity, effect below the harness resolution |
 | `takesnapshot()` bails out when `hover_previews` is off | `showdesktop` 60, 3 clients | 73–75 Xvfb / 11–12 dwm ticks | 58–66 Xvfb / 10–11 dwm ticks | the hold path hides every visible client; with previews off each hide paid a 1:1 staging copy, a scaled pixmap and an `XSync` that nothing read. The saved cost scales with hidden window count and area |
+| `showhide()` reads the root height once per arrange instead of once per hidden client | tagsmany 200, 15 clients over 5 tags | 15 / 97 ticks (dwm / Xvfb) | 10 / 80 | only the clients parked below need the screen height; one `XGetWindowAttributes` fills it in for the rest, dropping one synchronous round trip per hidden client |
+| `arrange_()`/`restack_()` take paint flags so a caller that just focused does not repaint the same bar and titlebars | tags 200, focus 200, mixed 200, showdesktop 200 | 9/45, 10/60, 16/89, 51/183 | 6/42, 8/55, 14/82, 47/178 | `focus()` paints with the final tagset and selection; the arrange that follows painted the same state again. Resized frames still repaint their titlebars (`DRAW_TITLES`); the bar does not depend on client geometry |
 
 ## Reverted / not pursued
 
@@ -47,10 +76,51 @@ Synthetic, reproducible, no user session touched: `tests/perf-harness.sh`.
 | Cache the built status pills per `ids` to drop the remaining repeated `statuspills_build` | not done | measure-and-draw are separate passes, so reusing them needs per-zone copies of ~2.5 KB of built state; the status path is ~0.26 ms/redraw at ~1 Hz, so the complexity is not repaid |
 | Skip the whole-screen `XGetImage` for occupied views too | not done | the tagmap must be captured while the view is still on screen; the readback is inherent to the feature |
 | Split `dwm.c` (bar/status/tooltip) into a module | not done | large structural change with no functional gain; `barparse.c` already isolates the unit-testable core |
+| Lazy font/icon init to shorten startup | median 46 ms on both trees; >60% of the samples are fontconfig `FcInit`/config parse + expat | not pursued | once per session; deferring it only moves the cost to the first draw and adds failure paths |
+| Skip `drawtitle()` for clients whose width/name/icon did not change | not measured | would remove ~1 of 3 titlebar paints per focus (see the detail below) | needs a dirty flag at every title mutation site; a missed one leaves a stale titlebar, and the paint is ~0.2 ms |
 
 ## Details
 
 Full method and numbers for the entries above that need more than a table row.
+
+## focus/arrange: 每次动作只重绘一次 (2026-12-04)
+
+| Idea | Baseline → Result | Verdict | Why |
+|------|-------------------|---------|-----|
+| `focus()` 之后的重排不再重画同一份 bar/titlebar | tags `9/45 → 6/42`、focus `10/60 → 8/55`、mixed `16/89 → 14/82`、showdesktop `51/183 → 47/178`、switcher `14/111 → 12/110` ticks（dwm/Xvfb，200 次，3 次中位） | **kept** | `focus()` 结尾就按新的 tagset 与选中客户端画完整条 bar 和所有 titlebar；紧随其后的 `view()`/`tag()`/`focusstack()`/`showdesktop`/`unmanage`/switcher commit 又让 arrange 再画一遍同样的内容。X 服务器才是大头，重复的整条 bar 重绘每次约 0.2 ms |
+
+### 方法
+`tests/perf-harness.sh`，同一时间窗内 base/final 交错各 3 次取中位（本机有桌面会话，跨时间窗中位数会漂移 ±8 ticks）。`click` 为 3 个平铺 xterm 上同一坐标点击 200 次的临时探针；`tagsmany` 为 15 个客户端分到 5 个 tag。
+
+### Baseline
+ticks（dwm/Xvfb）：tags 9/45、focus 10/60、mixed 16/89、switcher 14/111、showdesktop 51/183、click 1/19、status 4/12；tagsmany 15/97。
+
+### After
+tags 6/42、focus 8/55、mixed 14/82、switcher 12/110、showdesktop 47/178、click 0/18（低于 10 ms 分辨率）、status 4/12 不变（本来只画一次）；tagsmany 10/80。
+
+### 实现
+`dwm.c`：`arrange_()`/`restack_()` 接受 `DRAW_BAR|DRAW_TITLES` 位掩码，`arrange()`/`restack()` 仍是全画。`focus()` 内部先刷新旧/新选中客户端的 tab 图标 alpha（SchemeSel 的背景 alpha 与 SchemeNorm 不同），再画一次 bar 与 titlebar；于是只重排的调用点传 0（`focusstack()`、`focusclicked()`、`activateclient()`），几何会变的传 `DRAW_TITLES`（宽度变了 titlebar 必须重画，bar 与几何无关）。`desktoprestore()` 用 `painted` 标记保证 restore 后恰好画一次。
+
+### 备注
+- `arrange(NULL)`（多显示器重排）本来就不经过 `restack()`，没有重复绘制，未改。
+- `hideclient()` 通过 EWMH `WM_CHANGE_STATE` 隐藏一个非选中客户端时没有 `focus()` 代为重绘，因此仍传 `DRAW_BAR|DRAW_TITLES`。
+- 剩余大头仍是 X 服务器：一次 focus 约 2.75 ms Xvfb（bar 一次 + 每个可见客户端一次 titlebar）。再降需要按脏区域重绘 titlebar/bar，见上方“not pursued”。
+
+## showhide: root 高度每次 arrange 只取一次 (2026-12-04)
+
+| Idea | Baseline → Result | Verdict | Why |
+|------|-------------------|---------|-----|
+| `showhide()` 的 `XGetWindowAttributes(root)` 从每客户端一次改为每 arrange 一次（首个需要向下停靠的客户端填值） | tagsmany 200（15 客户端）：dwm 15 → 10 ticks，Xvfb 97 → 80 ticks | **kept** | 隐藏客户端停到屏幕上方用 `-c->h*3/2`，不需要高度；只有停到下方才要 `ra.height`。原来每个隐藏客户端都做一次同步往返（约 100 µs/客户端），切 tag 时 12 个隐藏客户端就是 ~1.2 ms 的纯等待 |
+
+### 方法
+同上一节的交错 A/B；`tagsmany` 用 15 个客户端分到 5 个 tag。
+
+### 实现
+`dwm.c`：`showhide(Client *c, int *rootheight)`，`arrange_()` 每次调用建一个 0 值，递归传指针；`c->tags > tagset` 且尚未取值时才查询 root 高度，后续递归与同层客户端复用。
+
+### 备注
+- 停车位置本身没变（同样用 root 高度），只是少查了 N-1 次。
+- 每次 arrange 仍可能有 1 次往返（有向下停靠的客户端时）；要彻底去掉得缓存屏幕尺寸并处理 ResolutionChange，收益不足以承担缓存失效风险。
 
 ## takesnapshot: 预览关闭时跳过隐藏窗口快照 (2026-11-22)
 
