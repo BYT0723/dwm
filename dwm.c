@@ -359,6 +359,7 @@ static int applysizehints(Client *c, int *x, int *y, int *w, int *h,
                           int interact);
 static void applypertag(Monitor *m);
 static void arrange(Monitor *m);
+static void arrange_(Monitor *m, unsigned int draw);
 static void arrangemon(Monitor *m);
 static void attach(Client *c);
 static void attachbottom(Client *c);
@@ -512,6 +513,7 @@ static void resizeclient(Client *c, int x, int y, int w, int h);
 static void resizemouse(const Arg *arg, unsigned int event);
 static void resizerequest(XEvent *e);
 static void restack(Monitor *m);
+static void restack_(Monitor *m, unsigned int draw);
 static void restoreclientorder(void);
 static void restoreenvtags(void);
 static void restorefocus(void);
@@ -539,7 +541,7 @@ static void showall(const Arg *arg, unsigned int event);
 static void showdesktop(const Arg *arg, unsigned int event);
 static void peekdesktop(const Arg *arg, unsigned int event);
 static void peeksystray(const Arg *arg, unsigned int event);
-static void showhide(Client *c);
+static void showhide(Client *c, int *rootheight);
 static void showwin(Client *c);
 static void sigchld(int unused);
 static void sighup(int unused);
@@ -909,15 +911,31 @@ int applysizehints(Client *c, int *x, int *y, int *w, int *h, int interact) {
   return *x != c->x || *y != c->y || *w != c->w || *h != c->h;
 }
 
+/* Paint requests for arrange_()/restack_(): focus() has already repainted the
+   bar with the post-change tagset and selection, so a caller that focuses
+   before arranging only asks for the parts the arrange itself invalidates.
+   Window widths come from the new layout, so resized titles must be redrawn;
+   the bar does not depend on client geometry and can be skipped. */
+#define DRAW_BAR (1u << 0)
+#define DRAW_TITLES (1u << 1)
+
 void arrange(Monitor *m) {
+  arrange_(m, DRAW_BAR | DRAW_TITLES);
+}
+
+void arrange_(Monitor *m, unsigned int draw) {
+  int rootheight = 0;
+
   if (m)
-    showhide(m->stack);
+    showhide(m->stack, &rootheight);
   else
-    for (m = mons; m; m = m->next)
-      showhide(m->stack);
+    for (m = mons; m; m = m->next) {
+      rootheight = 0;
+      showhide(m->stack, &rootheight);
+    }
   if (m) {
     arrangemon(m);
-    restack(m);
+    restack_(m, draw);
   } else
     for (m = mons; m; m = m->next)
       arrangemon(m);
@@ -975,7 +993,7 @@ static void
 focusclicked(Client *c) {
   hoverhide();
   focus(c);
-  restack(selmon);
+  restack_(selmon, 0); /* focus() already repainted */
   XAllowEvents(dpy, ReplayPointer, CurrentTime);
 }
 
@@ -3858,6 +3876,8 @@ void expose(XEvent *e) {
 }
 
 void focus(Client *c) {
+  Client *p = selmon->sel;
+
   if (!c || !ISVISIBLE(c))
     for (c = selmon->stack; c && (!ISVISIBLE(c) || HIDDEN(c)); c = c->snext);
   if (selmon->sel && selmon->sel != c) {
@@ -3887,9 +3907,13 @@ void focus(Client *c) {
     XSetInputFocus(dpy, root, RevertToPointerRoot, CurrentTime);
     XDeleteProperty(dpy, root, netatom[NetActiveWindow]);
   }
+  if (p && p != c)
+    updateicon(p); /* tab icon alpha follows the selection */
   selmon->sel = c;
+  if (c)
+    updateicon(c);
   if (c && focusclient(c->mon))
-    arrange(c->mon); /* keep the focused window in the single master slot */
+    arrange_(c->mon, 0); /* keep the focused window in the single master slot */
   drawbars();
   drawtitles();
 }
@@ -3977,11 +4001,8 @@ void focusstack(int inc, int hid) {
           c = i;
   }
   if (c) {
-    i = selmon->sel;
     focus(c);
-    if (i) updateicon(i);
-    updateicon(c);
-    restack(selmon);
+    restack_(selmon, 0); /* focus() already repainted the bar and titles */
 
     if (HIDDEN(c)) {
       showwin(c);
@@ -4691,13 +4712,18 @@ void grabkeys(void) {
 }
 
 void hideclient(Client *c) {
+  int wassel;
+
   if (!c || HIDDEN(c))
     return;
 
+  wassel = c == c->mon->sel;
   hidewin(c);
-  if (c == c->mon->sel)
+  if (wassel)
     focus(NULL);
-  arrange(c->mon);
+  /* a non-selected client's tab and the occupancy counters still change, and
+     no focus() ran to repaint the bar for it */
+  arrange_(c->mon, wassel ? DRAW_TITLES : (DRAW_BAR | DRAW_TITLES));
 }
 
 void hide(const Arg *arg, unsigned int event) {
@@ -4808,7 +4834,7 @@ static int desktophide(void) {
       c->desktop_hidden = 1;
     }
   focus(NULL);
-  arrange(selmon);
+  arrange_(selmon, DRAW_TITLES);
   {
     unsigned long showing = 1;
 
@@ -4841,14 +4867,14 @@ static int activateclient(Client *c) {
   if (HIDDEN(c))
     showwin(c);
   focus(c);
-  restack(selmon);
+  restack_(selmon, 0);
   return 1;
 }
 
 /* release phase: restore only the clients this feature hid */
 static void desktoprestore(void) {
   Client *c, *save, *pend;
-  int restored = 0;
+  int restored = 0, painted = 0;
   unsigned long showing = 0;
 
   indesktophold = 0;
@@ -4872,19 +4898,24 @@ static void desktoprestore(void) {
   }
   save = desktop_save;
   desktop_save = NULL;
-  if (restored) {
-    arrange(selmon);
-    drawtitles();
-  }
-  if (managedon(save, selmon))
+  if (restored)
+    arrange_(selmon, 0); /* the resize is painted once below */
+  if (managedon(save, selmon)) {
     focus(save);
-  else if (restored && !selmon->sel) {
+    painted = 1;
+  } else if (restored && !selmon->sel) {
     for (c = selmon->clients; c && !ISVISIBLE(c); c = c->next)
       ;
-    if (c)
+    if (c) {
       focus(c);
+      painted = 1;
+    }
   }
-  restack(selmon);
+  if (!painted) {
+    drawbars();
+    drawtitles();
+  }
+  restack_(selmon, 0);
   if (pend)
     activateclient(pend);
 }
@@ -5790,7 +5821,7 @@ void pop(Client *c) {
   detach(c);
   attach(c);
   focus(c);
-  arrange(c->mon);
+  arrange_(c->mon, DRAW_TITLES);
 }
 
 void propertynotify(XEvent *e) {
@@ -6102,12 +6133,18 @@ void resizerequest(XEvent *e) {
 }
 
 void restack(Monitor *m) {
+  restack_(m, DRAW_BAR | DRAW_TITLES);
+}
+
+void restack_(Monitor *m, unsigned int draw) {
   Client *c;
   XEvent ev;
   XWindowChanges wc;
 
-  drawbar(m);
-  drawtitles();
+  if (draw & DRAW_BAR)
+    drawbar(m);
+  if (draw & DRAW_TITLES)
+    drawtitles();
   if (!m->sel)
     return;
   if (m->sel->isfloating || !m->lt[m->sellt]->arrange)
@@ -6782,7 +6819,7 @@ void seturgent(Client *c, int urg) {
   XFree(wmh);
 }
 
-void showhide(Client *c) {
+void showhide(Client *c, int *rootheight) {
   if (!c)
     return;
   if (ISVISIBLE(c)) {
@@ -6792,19 +6829,25 @@ void showhide(Client *c) {
     if ((!c->mon->lt[c->mon->sellt]->arrange || c->isfloating) &&
         !c->isfullscreen)
       resize(c, c->x, c->y, c->w, c->h, 0);
-    showhide(c->snext);
+    showhide(c->snext, rootheight);
   } else {
     /* hide clients bottom up: park the frame offscreen but keep it mapped
        so composite snapshots (tag hover_previews) keep working */
-    showhide(c->snext);
+    showhide(c->snext, rootheight);
 
-    static XWindowAttributes ra;
-    XGetWindowAttributes(dpy, root, &ra);
+    /* root height is only needed to park a client below every monitor; read
+       it once per arrange (the first hidden client fills it in) instead of
+       paying a round trip per hidden client */
+    if (c->tags > selmon->tagset[selmon->seltags] && *rootheight <= 0) {
+      XWindowAttributes ra;
 
+      if (XGetWindowAttributes(dpy, root, &ra))
+        *rootheight = ra.height;
+    }
     if (c->tags < selmon->tagset[selmon->seltags])
       XMoveWindow(dpy, c->frame, c->x, -c->h * 3/2);
     else if (c->tags > selmon->tagset[selmon->seltags])
-      XMoveWindow(dpy, c->frame, c->x, ra.height * 3/2);
+      XMoveWindow(dpy, c->frame, c->x, *rootheight * 3/2);
   }
   updateicon(c);
 }
@@ -7313,7 +7356,7 @@ void tag(const Arg *arg, unsigned int event) {
     updatewmdesktop(c);
     updateclientlist();
     focus(NULL);
-    arrange(selmon);
+    arrange_(selmon, DRAW_TITLES);
     if (policy_follow_moved_client) {
       view(arg, event);
       if (t && !(t & (t - 1)) && !HIDDEN(c))
@@ -7512,7 +7555,7 @@ void toggletag(const Arg *arg, unsigned int event) {
     updatewmdesktop(selmon->sel);
     updateclientlist();
     focus(NULL);
-    arrange(selmon);
+    arrange_(selmon, DRAW_TITLES);
   }
 }
 
@@ -7542,7 +7585,7 @@ void toggleview(const Arg *arg, unsigned int event) {
       togglebar(NULL, event);
 
     focus(NULL);
-    arrange(selmon);
+    arrange_(selmon, DRAW_TITLES);
     updatecurrentdesktop();
   }
 }
@@ -7582,12 +7625,12 @@ void togglewin(const Arg *arg, unsigned int event) {
   if (c == selmon->sel) {
     hidewin(c);
     focus(NULL);
-    arrange(c->mon);
+    arrange_(c->mon, DRAW_TITLES);
   } else {
     if (HIDDEN(c))
       showwin(c);
     focus(c);
-    restack(selmon);
+    restack_(selmon, 0);
   }
 }
 
@@ -7637,7 +7680,7 @@ void unmanage(Client *c, int destroyed) {
   free(c);
   focus(NULL);
   updateclientlist();
-  arrange(m);
+  arrange_(m, DRAW_TITLES);
 }
 
 void unmapnotify(XEvent *e) {
@@ -8366,6 +8409,8 @@ void show(const Arg *arg, unsigned int event) {
 
 void showall(const Arg *arg, unsigned int event) {
   Client *c = NULL;
+  int focused = 0;
+
   selmon->hidsel = 0;
   for (c = selmon->clients; c; c = c->next) {
     if (ISVISIBLE(c))
@@ -8374,10 +8419,12 @@ void showall(const Arg *arg, unsigned int event) {
   if (!selmon->sel) {
     for (c = selmon->clients; c && !ISVISIBLE(c); c = c->next)
       ;
-    if (c)
+    if (c) {
       focus(c);
+      focused = 1;
+    }
   }
-  restack(selmon);
+  restack_(selmon, focused ? 0 : (DRAW_BAR | DRAW_TITLES));
 }
 
 void showwin(Client *c) {
@@ -8523,7 +8570,7 @@ void view(const Arg *arg, unsigned int event) {
     togglebar(NULL, event);
 
   focus(NULL);
-  arrange(selmon);
+  arrange_(selmon, DRAW_TITLES);
   updatecurrentdesktop();
 }
 
