@@ -487,9 +487,8 @@ static Key keys[] = {
     {MODKEY|ShiftMask,             XK_h,                     hide,           {0}},
     {MODKEY|ShiftMask,             XK_s,                     showall,        {0}},
     {MODKEY|ShiftMask,             XK_d,                     showdesktop,    {0}},
-    // systray fold pane: Mod+p toggles, Mod+Shift+p holds to peek
+    // systray fold pane: Mod+p toggles
     {MODKEY,                       XK_p,                     togglesystray,  {0}},
-    {MODKEY|ShiftMask,             XK_p,                     peeksystray,    {0}},
     {MODKEY|ControlMask,           XK_space,                 togglefloating, {0}},
     {MODKEY,                       XK_Return,                zoom,           {0}},
     {MODKEY,                       XK_Tab,                   view,           {0}},

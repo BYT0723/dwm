@@ -135,11 +135,7 @@ unknown clients) folds.
   clients, so interacting with an open pane keeps it open.
 - Moving the chevron (a `tray_order` change, a new inline icon before it, a
   monitor change) re-anchors an open pane in the same layout pass.
-- `Mod+p` (`togglesystray`) toggles the pane. Holding `Mod+Shift+p`
-  (`peeksystray`) opens the pane on press and closes it when the key or the
-  chord modifiers are released. The peek no-ops when the pane is already
-  open, the bar is hidden or no icon is folded; it owns its keyboard grab
-  (like `showdesktop`) while pointer clicks still reach the pane icons.
+- `Mod+p` (`togglesystray`) toggles the pane.
 - `togglebar` hides the pane when its monitor's bar is hidden. `restack`
   raises an open pane above tiled/floating clients and closes it when a
   fullscreen client is selected on that monitor.
@@ -245,9 +241,7 @@ static Window trayiconparent(Client *i) {
    `tray_order` rank), and clicking it again closes the pane.
 4. Folded icons can still open their own menus/tooltips; their click events
    are not intercepted by dwm.
-5. `Mod+p` toggles the pane; holding `Mod+Shift+p` opens it and releasing
-   the key/chord closes it, without opening the pane when it was already
-   open.
+5. `Mod+p` toggles the pane.
 6. Clicking anywhere else that reaches dwm closes an open pane.
 7. `tray_fold = 0` reproduces the old all-inline tray exactly; a NULL
    `tray_inline[]` with folding on folds every icon.
@@ -269,8 +263,8 @@ static Window trayiconparent(Client *i) {
   when a pane is undesirable; the pane is the chosen V1.
 - Per-icon pin/unpin at runtime (Windows lets the user promote a hidden icon
   from the flyout); V1 membership is config-only via `tray_inline[]`.
-- Hover-to-open and auto-close timers; V1 uses an explicit chevron click,
-  `Mod+p` toggle and `Mod+Shift+p` hold.
+- Hover-to-open and auto-close timers; V1 uses an explicit chevron click and
+  a `Mod+p` toggle.
 - Remappable defaults beyond `config.h`; the keys are config-driven rows.
 - Drag-reordering icons inside the pane.
 - Wildcards or prefix matching in `tray_inline[]`; V1 matches exact class

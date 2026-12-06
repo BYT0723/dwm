@@ -542,7 +542,6 @@ static void show(const Arg *arg, unsigned int event);
 static void showall(const Arg *arg, unsigned int event);
 static void showdesktop(const Arg *arg, unsigned int event);
 static void peekdesktop(const Arg *arg, unsigned int event);
-static void peeksystray(const Arg *arg, unsigned int event);
 static void showhide(Client *c, int *rootheight);
 static void showwin(Client *c);
 static void sigchld(int unused);
@@ -5007,51 +5006,6 @@ void peekdesktop(const Arg *arg, unsigned int event) {
   } while (ev.type != ButtonRelease);
   XUngrabPointer(dpy, CurrentTime);
   desktoprestore();
-}
-
-/* Mod+p hold-peek for the folded-icon pane: open on press, close when the
-   chord comes up. Like showdesktop, the action owns its keyboard grab so
-   keys[] stays press-only; pointer events still reach the pane icons. */
-void peeksystray(const Arg *arg, unsigned int event) {
-  XEvent ev;
-  const Key *row;
-  KeyCode code;
-  Monitor *tm;
-
-  (void)arg;
-  if (event != KeyPressMask || !tray_show || !systray)
-    return;
-  if (systrayfoldcount() <= 0)
-    return;
-  if (!(tm = systraytomon(NULL)) || !tm->showbar)
-    return;
-  if (systray->paneopen)
-    return; /* already open: nothing for a peek to restore */
-  if (!(row = keyfor(peeksystray)))
-    return;
-  code = XKeysymToKeycode(dpy, row->keysym);
-  if (!code)
-    return;
-  if (XGrabKeyboard(dpy, root, False, GrabModeAsync, GrabModeAsync,
-                    CurrentTime) != GrabSuccess)
-    return;
-  systraypaneopen();
-  if (!systray->paneopen) {
-    XUngrabKeyboard(dpy, CurrentTime);
-    return;
-  }
-  for (;;) {
-    XMaskEvent(dpy, KeyPressMask | KeyReleaseMask | ExposureMask |
-                        SubstructureRedirectMask, &ev);
-    if (ev.type == KeyRelease) {
-      if (holdreleased(&ev.xkey, code, row->mod))
-        break;
-    } else {
-      desktopevent(&ev);
-    }
-  }
-  XUngrabKeyboard(dpy, CurrentTime);
-  systraypaneclose();
 }
 
 /* Window switcher {{{ */

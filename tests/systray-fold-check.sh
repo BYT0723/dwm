@@ -542,22 +542,6 @@ else
   fail=1
 fi
 
-# Mod+Shift+p hold-peek: open on press, close when the chord comes up
-xdotool keydown super keydown shift keydown p >/dev/null 2>&1 || true
-if wait_pane 2; then
-  echo "PASS: holding Mod+Shift+p opened the pane"
-else
-  echo "FAIL: holding Mod+Shift+p did not open the pane"
-  fail=1
-fi
-xdotool keyup p keyup shift keyup super >/dev/null 2>&1 || true
-if wait_pane 0; then
-  echo "PASS: releasing Mod+Shift+p closed the pane"
-else
-  echo "FAIL: releasing Mod+Shift+p left the pane open"
-  fail=1
-fi
-
 # churn: open, kill the folded probe, require the pane to drop the cell and
 # keep dwm alive; a replacement must dock into the same pane.
 btn_coords
