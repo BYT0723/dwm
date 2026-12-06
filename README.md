@@ -31,9 +31,12 @@ three-zone bar, tab pills, per-client titlebars, vanitygaps layouts, and a
 - **Window switcher**: `Mod+grave` opens an Alt-Tab style overlay (`SwitcherList` or
   `SwitcherStrip` thumbnail cards), collects windows from every monitor and tag,
   cycles while the modifier is held and commits on release.
-- **Hide / show desktop**: `Mod+Shift+h` hides a client, `Mod+s` shows it again;
-  `Mod+Shift+d` (or holding the tags-pill left segment) peeks at the desktop and
-  restores on release.
+- **Desktop mode**: `Mod+Shift+d` (or clicking the tags-pill left segment)
+  toggles a per-monitor desktop mode: every client on that monitor is hidden,
+  including new ones, while the wallpaper stays interactive; the layout slot
+  shows `[ ]` until toggled off. Ignored `_NET_ACTIVE_WINDOW` requests turn the
+  slot into `[!]`; the mode never auto-exits.
+  `Mod+Shift+h` hides a single client and `Mod+s` shows it again.
 - **EWMH**: `_NET_CLOSE_WINDOW`, `_NET_WM_MOVERESIZE` (8-direction resize with
   themed cursors), `_NET_MOVERESIZE_WINDOW`, `_NET_FRAME_EXTENTS`,
   `_NET_WM_STATE_DEMANDS_ATTENTION` → urgency, `_NET_ACTIVE_WINDOW` and the
@@ -162,7 +165,7 @@ Key bindings worth knowing:
 - `Mod+t` terminal, `Mod+n` floating terminal, `Mod+e` file manager
 - `Mod+d` launcher, `Mod+grave` window switcher
 - `Mod+j` / `Mod+k` focus, `Mod+Shift+j` / `Mod+Shift+k` hidden-window focus
-- `Mod+Shift+h` hide, `Mod+s` show, `Mod+Shift+s` show all, `Mod+Shift+d` show desktop (hold)
+- `Mod+Shift+h` hide, `Mod+s` show, `Mod+Shift+s` show all, `Mod+Shift+d` toggle desktop mode (tags-pill left click also toggles)
 - `Mod+p` toggle the folded systray pane
 - `Mod+b` bar, `Mod+Shift+b` tab mode, `Mod+Shift+t` titlebar
 - `Mod+r` / `Mod+Shift+r` mfact/cfact presets, `Mod+Shift+l` layout menu

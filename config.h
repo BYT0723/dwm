@@ -157,6 +157,8 @@ static const Rule rules[] = {
 
 static const float mfact           = 0.5;  /* factor of master area size [0.05..0.95] */
 static const   int nmaster         = 1;    /* number of clients in master area */
+static const char desktop_symbol[] = "[ ]"; /* layout slot while desktop mode is on */
+static const char desktop_alert_symbol[] = "[!]"; /* ...and an activation was ignored */
 static const float mfact_presets[] = { 0.2, 0.33333, 0.5, 0.66667, 0.8 }; /* Mod+R: cycle master area width preset */
 static const float cfact_presets[] = { 0.5, 1.0, 2.0 };         /* Mod+Shift+R: cycle focused window size preset */
 
@@ -486,7 +488,7 @@ static Key keys[] = {
     {MODKEY,                       XK_s,                     show,           {0}},
     {MODKEY|ShiftMask,             XK_h,                     hide,           {0}},
     {MODKEY|ShiftMask,             XK_s,                     showall,        {0}},
-    {MODKEY|ShiftMask,             XK_d,                     showdesktop,    {0}},
+    {MODKEY|ShiftMask,             XK_d,                     desktoptoggle,  {0}},
     // systray fold pane: Mod+p toggles
     {MODKEY,                       XK_p,                     togglesystray,  {0}},
     {MODKEY|ControlMask,           XK_space,                 togglefloating, {0}},
@@ -553,8 +555,8 @@ static Button buttons[] = {
     {  ClkTagBar,     0,      Button3, toggleview,     {0}},
     {  ClkTagBar,     MODKEY, Button1, tag,            {0}},
     {  ClkTagBar,     MODKEY, Button3, toggletag,      {0}},
-    // tags pill left segment: press-hold to peek the desktop, release restores
-    {  ClkTagLeft,    0,      Button1, peekdesktop,     {0}},
+    // tags pill left segment: click toggles desktop mode on/off
+    {  ClkTagLeft,    0,      Button1, desktoptoggle,   {0}},
     // layout
     {  ClkLtSymbol,   0,      Button1, setlayout,      {0}},
     {  ClkLtSymbol,   0,      Button3, layoutmenu,     {0}},

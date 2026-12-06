@@ -20,8 +20,8 @@ Synthetic, reproducible, no user session touched: `tests/perf-harness.sh`.
   - **focus**: `xdotool key super+j`; each `focus()` runs `drawbar` +
     `drawtitles`.
   - **switcher**: open/close the overlay (`super+grave`, Escape).
-  - **showdesktop**: press/release the hold (`super+shift+d`); each pass hides
-    every visible client through `hidewin()` and restores it.
+  - **showdesktop**: toggle desktop mode on and off (`super+shift+d` twice);
+    each pass hides every client through `hidewin()` and restores it.
   - **idle**: no events; must stay at 0 ticks.
 - CPU = `utime + stime` of dwm **and** Xvfb from `/proc/<pid>/stat`. dwm only
   marshals requests; the rendering happens in the X server, so measuring dwm
@@ -65,7 +65,7 @@ worth the complexity. Numbers are medians unless noted.
 | `takepreview()` uploads the capture once and reuses the source picture per tag | all-tags/multi-tag views | one full `XPutImage` per captured tag | one for all tags | `XPutImage` is a whole-image transfer, so per-tag uploads multiplied it; single-tag views unchanged |
 | `drw_rounded()` keeps several `(radius, height)` shapes cached | 120 tag switches, 3 clients | 170 ticks (76 + 94) | 157 ticks (68 + 89) | the bar draws caps at `(tabr, bh)` and, with `TabModeIcons`, the selection dot at `(tabseldot, 2*tabseldot)`; the single-entry cache was evicted and its `AA_SAMPLES^2` masks rebuilt every redraw |
 | `statusparse()` splits `stext` once per status update, not once per zone measure + draw | status redraw | (unmeasured) | — | removes ~3 of 4 `bar_blocks` runs per redraw; the pill build still runs per zone. Kept for clarity, effect below the harness resolution |
-| `takesnapshot()` bails out when `hover_previews` is off | `showdesktop` 60, 3 clients | 73–75 Xvfb / 11–12 dwm ticks | 58–66 Xvfb / 10–11 dwm ticks | the hold path hides every visible client; with previews off each hide paid a 1:1 staging copy, a scaled pixmap and an `XSync` that nothing read. The saved cost scales with hidden window count and area |
+| `takesnapshot()` bails out when `hover_previews` is off | `showdesktop` 60, 3 clients | 73–75 Xvfb / 11–12 dwm ticks | 58–66 Xvfb / 10–11 dwm ticks | the desktop-mode entry hides every client; with previews off each hide paid a 1:1 staging copy, a scaled pixmap and an `XSync` that nothing read. The saved cost scales with hidden window count and area |
 | `showhide()` reads the root height once per arrange instead of once per hidden client | tagsmany 200, 15 clients over 5 tags | 15 / 97 ticks (dwm / Xvfb) | 10 / 80 | only the clients parked below need the screen height; one `XGetWindowAttributes` fills it in for the rest, dropping one synchronous round trip per hidden client |
 | `arrange_()`/`restack_()` take paint flags so a caller that just focused does not repaint the same bar and titlebars | tags 200, focus 200, mixed 200, showdesktop 200 | 9/45, 10/60, 16/89, 51/183 | 6/42, 8/55, 14/82, 47/178 | `focus()` paints with the final tagset and selection; the arrange that follows painted the same state again. Resized frames still repaint their titlebars (`DRAW_TITLES`); the bar does not depend on client geometry |
 
@@ -87,7 +87,7 @@ Full method and numbers for the entries above that need more than a table row.
 
 | Idea | Baseline → Result | Verdict | Why |
 |------|-------------------|---------|-----|
-| `focus()` 之后的重排不再重画同一份 bar/titlebar | tags `9/45 → 6/42`、focus `10/60 → 8/55`、mixed `16/89 → 14/82`、showdesktop `51/183 → 47/178`、switcher `14/111 → 12/110` ticks（dwm/Xvfb，200 次，3 次中位） | **kept** | `focus()` 结尾就按新的 tagset 与选中客户端画完整条 bar 和所有 titlebar；紧随其后的 `view()`/`tag()`/`focusstack()`/`showdesktop`/`unmanage`/switcher commit 又让 arrange 再画一遍同样的内容。X 服务器才是大头，重复的整条 bar 重绘每次约 0.2 ms |
+| `focus()` 之后的重排不再重画同一份 bar/titlebar | tags `9/45 → 6/42`、focus `10/60 → 8/55`、mixed `16/89 → 14/82`、showdesktop `51/183 → 47/178`、switcher `14/111 → 12/110` ticks（dwm/Xvfb，200 次，3 次中位） | **kept** | `focus()` 结尾就按新的 tagset 与选中客户端画完整条 bar 和所有 titlebar；紧随其后的 `view()`/`tag()`/`focusstack()`/desktop toggle/`unmanage`/switcher commit 又让 arrange 再画一遍同样的内容。X 服务器才是大头，重复的整条 bar 重绘每次约 0.2 ms |
 
 ### 方法
 `tests/perf-harness.sh`，同一时间窗内 base/final 交错各 3 次取中位（本机有桌面会话，跨时间窗中位数会漂移 ±8 ticks）。`click` 为 3 个平铺 xterm 上同一坐标点击 200 次的临时探针；`tagsmany` 为 15 个客户端分到 5 个 tag。
@@ -99,7 +99,7 @@ ticks（dwm/Xvfb）：tags 9/45、focus 10/60、mixed 16/89、switcher 14/111、
 tags 6/42、focus 8/55、mixed 14/82、switcher 12/110、showdesktop 47/178、click 0/18（低于 10 ms 分辨率）、status 4/12 不变（本来只画一次）；tagsmany 10/80。
 
 ### 实现
-`dwm.c`：`arrange_()`/`restack_()` 接受 `DRAW_BAR|DRAW_TITLES` 位掩码，`arrange()`/`restack()` 仍是全画。`focus()` 内部先刷新旧/新选中客户端的 tab 图标 alpha（SchemeSel 的背景 alpha 与 SchemeNorm 不同），再画一次 bar 与 titlebar；于是只重排的调用点传 0（`focusstack()`、`focusclicked()`、`activateclient()`），几何会变的传 `DRAW_TITLES`（宽度变了 titlebar 必须重画，bar 与几何无关）。`desktoprestore()` 用 `painted` 标记保证 restore 后恰好画一次。
+`dwm.c`：`arrange_()`/`restack_()` 接受 `DRAW_BAR|DRAW_TITLES` 位掩码，`arrange()`/`restack()` 仍是全画。`focus()` 内部先刷新旧/新选中客户端的 tab 图标 alpha（SchemeSel 的背景 alpha 与 SchemeNorm 不同），再画一次 bar 与 titlebar；于是只重排的调用点传 0（`focusstack()`、`focusclicked()`、`activateclient()`），几何会变的传 `DRAW_TITLES`（宽度变了 titlebar 必须重画，bar 与几何无关）。`desktopoff()` 的 restore 也走同一组 `DRAW_BAR|DRAW_TITLES`，不再需要单独的 `painted` 标记。
 
 ### 备注
 - `arrange(NULL)`（多显示器重排）本来就不经过 `restack()`，没有重复绘制，未改。
@@ -126,7 +126,7 @@ tags 6/42、focus 8/55、mixed 14/82、switcher 12/110、showdesktop 47/178、cl
 
 | Idea | Baseline → Result | Verdict | Why |
 |------|-------------------|---------|-----|
-| `takesnapshot()` early-returns when `hover_previews == 0` | `showdesktop 60`，3 个 xterm：Xvfb 73–75 → 58–66 ticks，dwm 11–12 → 10–11 ticks | **kept** | 快照的唯一消费者是隐藏窗口 tooltip，而 `hovershow()` 在 `hover_previews == 0` 时已经直接返回；但 `hidewin()` 无条件抓图，showdesktop/peekdesktop 每次按下都会隐藏所有可见窗口 → 每个窗口一次全窗口 1:1 staging copy + 缩放 pixmap + `XSync` 往返 |
+| `takesnapshot()` early-returns when `hover_previews == 0` | `showdesktop 60`，3 个 xterm：Xvfb 73–75 → 58–66 ticks，dwm 11–12 → 10–11 ticks | **kept** | 快照的唯一消费者是隐藏窗口 tooltip，而 `hovershow()` 在 `hover_previews == 0` 时已经直接返回；但 `hidewin()` 无条件抓图，desktop mode 每次进入都会隐藏所有客户端 → 每个窗口一次全窗口 1:1 staging copy + 缩放 pixmap + `XSync` 往返 |
 
 ### 方法
 `tests/perf-harness.sh showdesktop 60`，`RUNS=5`，3 个 xterm，1600x900 Xvfb；A/B/A 交替（先 stash 掉守卫再测）取中位。真实收益随窗口数量与面积线性增长，3 个小 xterm 只是下限。

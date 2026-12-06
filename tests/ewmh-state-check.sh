@@ -1,7 +1,7 @@
 #!/bin/sh
 # EWMH state checks: _NET_SUPPORTED must be a truthful explicit list, the
-# hidden flag must survive a round trip without eating other states, and the
-# show-desktop hold must publish _NET_SHOWING_DESKTOP.
+# hidden flag must survive a round trip without eating other states, and
+# desktop mode must publish _NET_SHOWING_DESKTOP.
 #
 # Run: tests/ewmh-state-check.sh [display]
 # Needs Xvfb, xterm, xdotool, xprop; skips loudly when they are missing.
@@ -195,22 +195,22 @@ else
   info "SKIP: python3-xlib not installed; remap cases not exercised"
 fi
 
-# show-desktop is a hold: 1 while held, 0 after release
-xdotool keydown super+shift+d
+# desktop mode is a toggle: first press publishes 1, second press 0
+xdotool key --clearmodifiers super+shift+d
 sleep 0.4
 desk=$(xprop -root _NET_SHOWING_DESKTOP 2>/dev/null || true)
 if has "$desk" "= 1"; then
-  info "showdesktop publishes _NET_SHOWING_DESKTOP = 1"
+  info "desktop mode publishes _NET_SHOWING_DESKTOP = 1"
 else
-  err "_NET_SHOWING_DESKTOP not 1 while held: $desk"
+  err "_NET_SHOWING_DESKTOP not 1 after the first toggle: $desk"
 fi
-xdotool keyup super+shift+d
+xdotool key --clearmodifiers super+shift+d
 sleep 0.5
 desk=$(xprop -root _NET_SHOWING_DESKTOP 2>/dev/null || true)
 if has "$desk" "= 0"; then
-  info "releasing showdesktop publishes 0"
+  info "the second toggle publishes 0"
 else
-  err "_NET_SHOWING_DESKTOP not 0 after release: $desk"
+  err "_NET_SHOWING_DESKTOP not 0 after the second toggle: $desk"
 fi
 
 if kill -0 "$DWMPID" 2>/dev/null; then

@@ -243,7 +243,7 @@ struct Client {
   int notitle;  /* resolved: rule override OR motif/gtk self-decoration hints */
   int fromredock; /* tray icon: 1 = re-docked leftover of a previous dwm session */
   int folded; /* tray icon: 1 = lives in the systray fold pane, 0 = inline in the bar */
-  int desktop_hidden; /* 1 = hidden by showdesktop, restored on release */
+  int desktop_hidden; /* 1 = hidden by desktop mode, restored on toggle off */
 };
 
 typedef struct {
@@ -317,6 +317,8 @@ struct Monitor {
   int showbar;
   int topbar;
   int hidsel;
+  int desktop_mode; /* 1 = every client on this monitor is hidden */
+  int desktop_alert; /* 1 = an activation was ignored; layout shows [!] */
   int last_mouse_pos[2];
   Client *clients;
   Client *sel;
@@ -540,8 +542,7 @@ static void clearattention(Client *c);
 static void seturgent(Client *c, int urg);
 static void show(const Arg *arg, unsigned int event);
 static void showall(const Arg *arg, unsigned int event);
-static void showdesktop(const Arg *arg, unsigned int event);
-static void peekdesktop(const Arg *arg, unsigned int event);
+static void desktoptoggle(const Arg *arg, unsigned int event);
 static void showhide(Client *c, int *rootheight);
 static void showwin(Client *c);
 static void sigchld(int unused);
@@ -746,12 +747,6 @@ static void hoverpreview(Drw *d, Client *c, int x, int y, int w, int h);
 static void hoverrefresh(void);
 static Monitor *mons, *selmon;
 static Window root, wmcheckwin;
-
-/* Show Desktop hold-peek defers _NET_ACTIVE_WINDOW jumps until release:
-   indesktophold = 1 between showdesktop press and release,
-   desktop_pending remembers the last activation request seen meanwhile. */
-static int indesktophold = 0;
-static Client *desktop_pending = NULL;
 
 static Systray *systray = NULL;
 
@@ -1300,17 +1295,18 @@ void clientmessage(XEvent *e) {
       resizemouse(&a, KeyPressMask);
     }
   } else if (cme->message_type == netatom[NetActiveWindow]) {
-    if (policy_jump_on_activate) {
-      if (c != selmon->sel) {
-        if (indesktophold) {
-          /* Show Desktop peek holds the current tagset: remember the
-             request and replay it on release instead of jumping now. */
-          desktop_pending = c;
-          if (!c->isurgent)
-            seturgent(c, 1);
-        } else
-          activateclient(c);
+    /* desktop mode owns the monitor: keep the wallpaper up, but leave a
+       visible trace instead of silently swallowing the request */
+    if (c->mon->desktop_mode) {
+      if (!c->mon->desktop_alert) {
+        c->mon->desktop_alert = 1;
+        drawbars();
       }
+      return;
+    }
+    if (policy_jump_on_activate) {
+      if (c != selmon->sel)
+        activateclient(c);
     } else if (c != selmon->sel && !c->isurgent) {
       seturgent(c, 1);
     }
@@ -1866,8 +1862,16 @@ static int drawstrpill(Monitor *m, int x, int first, int last, int scm,
   return drw_text(drw, x, 0, w - (last ? pillr : 0), bh, lpad, text, 0, skip);
 }
 
+/* the layout slot doubles as the desktop-mode indicator */
+static const char *desktoplsymbol(Monitor *m) {
+  if (!m->desktop_mode)
+    return m->ltsymbol;
+  return m->desktop_alert ? desktop_alert_symbol : desktop_symbol;
+}
+
 static int drawlayout(Monitor *m, int x, int first, int last) {
-  return drawstrpill(m, x, first, last, SchemeLayout, m->ltsymbol, ClkLtSymbol);
+  return drawstrpill(m, x, first, last, SchemeLayout, desktoplsymbol(m),
+                     ClkLtSymbol);
 }
 
 /* the host symbol from x on; first draws the left cap, last leaves room for
@@ -1945,7 +1949,7 @@ static int barpillwidth(Monitor *m, const BarItem *items, size_t k, size_t run,
     else if (items[k + j].mod == BarTags)
       w += tagswidth(m, occ);
     else if (items[k + j].mod == BarLayout)
-      w += TEXTW(m->ltsymbol);
+      w += TEXTW(desktoplsymbol(m));
     else if (items[k + j].mod == BarStatus && m == selmon)
       w += runstatuswidth(items, k + j, 1);
   }
@@ -3563,8 +3567,8 @@ static void takesnapshot(Client *c) {
   /* the hidden-client tooltip is the only consumer, and hovershow() bails
      without hover_previews; keep the staging copy, the scaled pixmap and its
      XSync off the hide path when previews are disabled (the default). This
-     runs per client on every showdesktop press, so the cost scales with the
-     number and area of visible windows. */
+     runs per client on every desktop-mode entry, so the cost scales with the
+     number and area of hidden windows. */
   if (!hover_previews)
     return;
   /* only a currently viewable frame holds readable contents */
@@ -4768,16 +4772,9 @@ void hidewin(Client *c) {
   updateicon(c);
 }
 
-/* Show Desktop hold-peek: press hides every visible client on selmon,
-   release restores them. desktop_hidden marks exactly the clients this
-   feature hid, so clients the user hid by hand stay hidden. desktop_save
-   only feeds focus restore. The press grabs the keyboard and waits for the
-   chord to come up itself (like the switcher), so keys[] stays press-only
-   and no other binding needs release plumbing. */
-static Client *desktop_save = NULL;
-
-/* 1 if c is still managed on m; the saved focus may have been closed
-   while the desktop was held */
+/* Desktop mode hides every client on one monitor; desktop_hidden marks
+   exactly the clients it hid, so clients hidden by hand stay hidden. */
+/* 1 if c is still managed on m */
 static int managedon(Client *c, Monitor *m) {
   Client *i;
 
@@ -4788,87 +4785,74 @@ static int managedon(Client *c, Monitor *m) {
   return i != NULL;
 }
 
-/* auto-repeat guard for the release path: while a key is held the server
-   emits a KeyRelease paired with a KeyPress, and X may deliver that release
-   before its press reaches the queue. Ask the server whether the key is
-   still down instead of guessing from the event queue; the synthetic
-   release of a held key is not a real release. */
-static int keyrepeat(XKeyEvent *kev) {
-  char keys[32];
+/* 1 if any monitor is in desktop mode; _NET_SHOWING_DESKTOP is a root-wide
+   property while the mode itself is per-monitor */
+static void updateshowingdesktop(void) {
+  Monitor *m;
+  unsigned long showing = 0;
 
-  XQueryKeymap(dpy, keys);
-  return keys[kev->keycode / 8] & (1 << (kev->keycode % 8));
-}
-
-/* the key row that owns a hold is the source of truth for its keysym and
-   modifiers; both showdesktop and the systray peek derive their chord here */
-static const Key *keyfor(void (*func)(const Arg *arg, unsigned int event)) {
-  unsigned int i;
-
-  for (i = 0; i < LENGTH(keys); i++)
-    if (keys[i].func == func)
-      return &keys[i];
-  return NULL;
-}
-
-/* 1 when a KeyRelease ends a hold: the bound key came up, or none of the
-   chord modifiers are still down. Autorepeat pairs are ignored. */
-static int holdreleased(XKeyEvent *ev, KeyCode code, unsigned int mod) {
-  KeySym keysym;
-  Window ro, ch;
-  int rx, ry, wx, wy;
-  unsigned int mask;
-
-  if (keyrepeat(ev))
-    return 0;
-  keysym = XKeycodeToKeysym(dpy, (KeyCode)ev->keycode, 0);
-  if (ev->keycode == code)
-    return 1;
-  if (IsModifierKey(keysym) &&
-      XQueryPointer(dpy, root, &ro, &ch, &rx, &ry, &wx, &wy, &mask) &&
-      !(CLEANMASK(mask) & CLEANMASK(mod)))
-    return 1;
-  return 0;
-}
-
-/* press phase: hide every visible client on selmon; 0 when there was
-   nothing to hide, so the caller can skip the hold */
-static int desktophide(void) {
-  Client *c;
-  int any = 0;
-
-  for (c = selmon->clients; c; c = c->next)
-    if (ISVISIBLE(c) && !HIDDEN(c)) {
-      any = 1;
+  for (m = mons; m; m = m->next)
+    if (m->desktop_mode) {
+      showing = 1;
       break;
     }
-  if (!any)
-    return 0;
-  /* keep the first focus and any activation already deferred meanwhile */
-  if (!indesktophold)
-    desktop_pending = NULL;
-  indesktophold = 1;
-  if (!desktop_save)
-    desktop_save = selmon->sel;
-  for (c = selmon->clients; c; c = c->next)
-    if (ISVISIBLE(c) && !HIDDEN(c)) {
+  setstateprop(root, netatom[NetShowingDesktop], &showing, 1);
+}
+
+/* enter: hide every client on m, including the other tags, so a tag switch
+   cannot reveal anything while the wallpaper is up. Clients hidden by hand
+   before the mode started carry no marker and stay hidden on exit. */
+static void desktopon(Monitor *m) {
+  Client *c;
+
+  if (m->desktop_mode)
+    return;
+  m->desktop_mode = 1;
+  m->desktop_alert = 0;
+  /* hidewin() refocuses/rearranges when it hides the selected client; drop
+     the selection first and do the focus/arrange once after the loop */
+  if (m->sel)
+    unfocus(m->sel, 1);
+  m->sel = NULL;
+  for (c = m->clients; c; c = c->next)
+    if (!HIDDEN(c)) {
       hidewin(c);
       c->desktop_hidden = 1;
     }
   focus(NULL);
-  arrange_(selmon, DRAW_TITLES);
-  {
-    unsigned long showing = 1;
-
-    setstateprop(root, netatom[NetShowingDesktop], &showing, 1);
-  }
-  return 1;
+  arrange_(m, DRAW_BAR | DRAW_TITLES);
+  updateshowingdesktop();
 }
 
-/* shared client activation for EWMH, the desktop hold and the switcher:
+/* leave: restore only the clients this mode hid, then let the current tagset
+   decide what is visible. */
+static void desktopoff(Monitor *m) {
+  Client *c;
+
+  if (!m->desktop_mode)
+    return;
+  m->desktop_mode = 0;
+  m->desktop_alert = 0;
+  for (c = m->clients; c; c = c->next) {
+    if (!c->desktop_hidden)
+      continue;
+    c->desktop_hidden = 0;
+    XMapWindow(dpy, c->frame);
+    XMapWindow(dpy, c->win);
+    c->hidden = 0;
+    setclientstate(c, NormalState);
+    setwmstate(c, netatom[NetWMStateHidden], 0);
+    updateicon(c);
+  }
+  arrange_(m, DRAW_BAR | DRAW_TITLES);
+  focus(NULL);
+  restack_(m, 0);
+  updateshowingdesktop();
+}
+
+/* shared client activation for EWMH, desktop mode and the switcher:
    jump to the client's monitor and tag, revive it when hidden, then focus
-   and restack. Returns 0 when c is no longer managed, so callers holding a
-   snapshot can give up. */
+   and restack. Returns 0 when c is no longer managed. */
 static int activateclient(Client *c) {
   Monitor *m;
   int tag;
@@ -4893,119 +4877,13 @@ static int activateclient(Client *c) {
   return 1;
 }
 
-/* release phase: restore only the clients this feature hid */
-static void desktoprestore(void) {
-  Client *c, *save, *pend;
-  int restored = 0, painted = 0;
-  unsigned long showing = 0;
-
-  indesktophold = 0;
-  setstateprop(root, netatom[NetShowingDesktop], &showing, 1);
-  pend = desktop_pending;
-  desktop_pending = NULL;
-  for (c = selmon->clients; c; c = c->next) {
-    if (!c->desktop_hidden)
-      continue;
-    c->desktop_hidden = 0;
-    /* the user may have shown it again, or it left the tagset, meanwhile */
-    if (!ISVISIBLE(c) || !HIDDEN(c))
-      continue;
-    XMapWindow(dpy, c->frame);
-    XMapWindow(dpy, c->win);
-    c->hidden = 0;
-    setclientstate(c, NormalState);
-    setwmstate(c, netatom[NetWMStateHidden], 0);
-    updateicon(c);
-    restored = 1;
-  }
-  save = desktop_save;
-  desktop_save = NULL;
-  if (restored)
-    arrange_(selmon, 0); /* the resize is painted once below */
-  if (managedon(save, selmon)) {
-    focus(save);
-    painted = 1;
-  } else if (restored && !selmon->sel) {
-    for (c = selmon->clients; c && !ISVISIBLE(c); c = c->next)
-      ;
-    if (c) {
-      focus(c);
-      painted = 1;
-    }
-  }
-  if (!painted) {
-    drawbars();
-    drawtitles();
-  }
-  restack_(selmon, 0);
-  if (pend)
-    activateclient(pend);
-}
-
-/* events that cannot wait for the restore: they create or expose windows,
-   and dropping them would lose a client or leave it unpainted */
-static void desktopevent(XEvent *ev) {
-  if (ev->type == ConfigureRequest || ev->type == Expose ||
-      ev->type == MapRequest || ev->type == ClientMessage)
-    handler[ev->type](ev);
-}
-
-/* hide at press, restore when the chord comes up. The hold ends on the
-   bound key or once none of its modifiers remain held, so a stray
-   modifier release does not end it early. */
-void showdesktop(const Arg *arg, unsigned int event) {
-  XEvent ev;
-  const Key *row;
-  KeyCode code;
-
-  (void)arg;
-  if (event != KeyPressMask)
-    return;
-  row = keyfor(showdesktop);
-  if (!row)
-    return;
-  code = XKeysymToKeycode(dpy, row->keysym);
-  if (XGrabKeyboard(dpy, root, False, GrabModeAsync, GrabModeAsync,
-                    CurrentTime) != GrabSuccess)
-    return;
-  if (!desktophide()) {
-    XUngrabKeyboard(dpy, CurrentTime);
-    return;
-  }
-  for (;;) {
-    XMaskEvent(dpy, KeyPressMask | KeyReleaseMask | ExposureMask |
-                        SubstructureRedirectMask, &ev);
-    if (ev.type == KeyRelease) {
-      if (holdreleased(&ev.xkey, code, row->mod))
-        break;
-    } else {
-      desktopevent(&ev);
-    }
-  }
-  XUngrabKeyboard(dpy, CurrentTime);
-  desktoprestore();
-}
-
-/* Tags-pill left-segment peek: press-hold hides, release restores.
-   movemouse-style self-contained grab, so buttons[] needs no event column
-   and the barwin mask stays ButtonPress-only. */
-void peekdesktop(const Arg *arg, unsigned int event) {
-  XEvent ev;
-
+/* toggle desktop mode on the selected monitor; grab-free, press only */
+void desktoptoggle(const Arg *arg, unsigned int event) {
   (void)arg; (void)event;
-  if (XGrabPointer(dpy, root, False, BUTTONMASK, GrabModeAsync, GrabModeAsync,
-                   None, cursor[CurNormal]->cursor, CurrentTime) != GrabSuccess)
-    return;
-  if (!desktophide()) {
-    XUngrabPointer(dpy, CurrentTime);
-    return;
-  }
-  do {
-    XMaskEvent(dpy, BUTTONMASK | ExposureMask | SubstructureRedirectMask, &ev);
-    desktopevent(&ev);
-  } while (ev.type != ButtonRelease);
-  XUngrabPointer(dpy, CurrentTime);
-  desktoprestore();
+  if (selmon->desktop_mode)
+    desktopoff(selmon);
+  else
+    desktopon(selmon);
 }
 
 /* Window switcher {{{ */
@@ -5039,8 +4917,6 @@ static void switchercollect(void) {
       if ((i == 0) != (m == selmon))
         continue;
       for (c = m->stack; c && switchern < SWITCHER_MAX; c = c->snext) {
-        if (c->desktop_hidden)
-          continue;
         updateicon(c);
         switcherlist[switchern++] = c;
       }
@@ -5367,9 +5243,9 @@ static int isuniquegeom(XineramaScreenInfo *unique, size_t n,
 #endif /* XINERAMA */
 
 /* press dispatch: the row matches the modifier mask exactly. Release
-   handling belongs to the actions that hold something open (showdesktop,
-   the switcher); they grab the device and wait for the release themselves,
-   so keys[] is press-only and needs no per-row event column. */
+   handling belongs to the switcher, which grabs the device and waits for
+   the release itself, so keys[] is press-only and needs no per-row event
+   column. */
 void keyevent(XEvent *e) {
   unsigned int i;
   KeySym keysym;
@@ -5533,6 +5409,14 @@ void manage(Window w, XWindowAttributes *wa, int mapped) {
     }
   }
 
+  /* a client born while the monitor shows the desktop must not appear: the
+     HIDDEN branch below writes Iconic/_NET_WM_STATE_HIDDEN, the map block
+     skips it and focus(NULL) will not pick it */
+  if (c->mon->desktop_mode) {
+    c->hidden = 1;
+    c->desktop_hidden = 1;
+  }
+
   c->x = MAX(MIN(c->x ,c->mon->mx + c->mon->mw - WIDTH(c)), c->mon->mx);
   c->y = MAX(MIN(c->y, c->mon->my + c->mon->mh - HEIGHT(c)), c->mon->my);
 
@@ -5613,9 +5497,10 @@ void manage(Window w, XWindowAttributes *wa, int mapped) {
   attachstack(c);
   updatewmdesktop(c);
   updateclientlist();
-  if (HIDDEN(c))
+  if (HIDDEN(c)) {
+    setclientstate(c, IconicState);
     setwmstate(c, netatom[NetWMStateHidden], 1);
-  else {
+  } else {
     setclientstate(c, NormalState);
     setwmstate(c, netatom[NetWMStateHidden], 0);
   }
@@ -5663,6 +5548,15 @@ void maprequest(XEvent *e) {
     return;
   }
   if ((c = wintoclient(ev->window))) {
+    /* desktop mode keeps a remapped client hidden; a client already hidden
+       by hand stays unmarked so it does not reappear on toggle off */
+    if (c->mon->desktop_mode) {
+      if (!HIDDEN(c)) {
+        hidewin(c);
+        c->desktop_hidden = 1;
+      }
+      return;
+    }
     /* remap request for a managed client (e.g. tray show after Withdrawn) */
     if (!HIDDEN(c) && getstate(c->win) == NormalState)
       return;
@@ -7641,11 +7535,6 @@ void unmanage(Client *c, int destroyed) {
   Monitor *m = c->mon;
   XWindowChanges wc;
 
-  if (c == desktop_pending)
-    desktop_pending = NULL;
-  if (c == desktop_save)
-    desktop_save = NULL;
-
   runwindowhook(c, "close");
   detach(c);
   detachstack(c);
@@ -7948,6 +7837,10 @@ int updategeom(void) {
     for (i = nn; i < n; i++) {
       for (m = mons; m && m->next; m = m->next)
         ;
+      /* the monitor is about to disappear; leave desktop mode while its
+         clients are still attached, or they stay hidden on the survivor */
+      if (m->desktop_mode)
+        desktopoff(m);
       while ((c = m->clients)) {
         dirty = 1;
         m->clients = c->next;
@@ -8421,6 +8314,11 @@ void showall(const Arg *arg, unsigned int event) {
 void showwin(Client *c) {
   if (!c)
     return;
+
+  /* an explicit show is the escape hatch: leave desktop mode before the
+     caller maps/focuses this client */
+  if (c->mon->desktop_mode)
+    desktopoff(c->mon);
 
   if (!HIDDEN(c)) {
     /* fallback: flag says visible but frame is actually unmapped

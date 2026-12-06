@@ -14,10 +14,10 @@ Make the EWMH surface truthful and give two states their standard properties:
    `_NET_SYSTEM_TRAY_*` atoms, while omitting the concrete
    `_NET_WM_STATE_*` atoms. Panels and window lists read this list to decide
    what they may use.
-2. Hidden clients (`Mod+Shift+h`, showdesktop, minimize-to-tray) only carry
+2. Hidden clients (`Mod+Shift+h`, desktop mode, minimize-to-tray) only carry
    `WM_STATE = IconicState`; EWMH clients expect `_NET_WM_STATE_HIDDEN`.
-3. The show-desktop hold has no `_NET_SHOWING_DESKTOP` counterpart, so panels
-   cannot reflect it.
+3. Desktop mode had no `_NET_SHOWING_DESKTOP` counterpart, so panels could not
+   reflect it.
 
 ## Current Behaviour
 
@@ -26,7 +26,7 @@ Make the EWMH surface truthful and give two states their standard properties:
   the property), so any other state is lost.
 - `clearattention()` rebuilds the state list by hand to remove
   `_NET_WM_STATE_DEMANDS_ATTENTION`.
-- `hidewin()`/`showwin()`/`desktoprestore()` change `WM_STATE` only.
+- `hidewin()`/`showwin()`/`desktopon()`/`desktopoff()` change `WM_STATE` only.
 
 ## New Behaviour
 
@@ -42,9 +42,10 @@ Make the EWMH surface truthful and give two states their standard properties:
   window after a hot restart, and a client-initiated withdraw
   (`UnmapNotify` with `send_event`). Fullscreen/maximized/attention states
   survive a hide/show round trip.
-- `desktophide()` sets `_NET_SHOWING_DESKTOP = 1` once the hold owns at least
-  one client; `desktoprestore()` sets it back to `0`. `setup()` deletes a stale
-  value left by a crash or hot restart.
+- `desktopon()` sets `_NET_SHOWING_DESKTOP = 1`; `desktopoff()` recomputes it
+  from the per-monitor `desktop_mode` flags, so it stays `1` while any monitor
+  is in desktop mode and goes back to `0` when the last one leaves.
+  `setup()` deletes a stale value left by a crash or hot restart.
 - The property is `CARDINAL` on the root window, values 0/1, as EWMH defines.
 
 ## Success Criteria
@@ -71,7 +72,7 @@ Make the EWMH surface truthful and give two states their standard properties:
 `tests/ewmh-state-check.sh` runs dwm on a private Xvfb display, drives it with
 `xdotool` and reads the properties with `xprop`. It is part of `make smoke`
 (it needs X). Static checks are not enough here: the property is written by
-several paths (hide/show, showdesktop restore, manage adoption).
+several paths (hide/show, desktop mode restore, manage adoption).
 
 ## Out of Scope (Deferred)
 

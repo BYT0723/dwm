@@ -40,7 +40,7 @@ test: tests/barparse_test tests/deskicon_test tests/xsettings_test
 	./tests/check-pill-radius.sh
 	./tests/show-desktop-check.sh
 	./tests/switcher-check.sh
-	./tests/check-tags-pill-peek.sh
+	./tests/check-tags-pill-toggle.sh
 	./tests/check-man-keys.sh
 	./tests/check-doc-drift.sh
 
@@ -51,10 +51,11 @@ check-x: dwm
 	@set -e; \
 	i=60; \
 	for t in close-window-check configure-request-check cursor-theme-check \
-		demands-attention-check floating-center frame-extents-check \
-		fullscreen-titlebar-check moveresize-check moveresize-window-check \
-		moveresize-minsize-check moveresize-resize-dirs-check tagview-check \
-		title-toggle-check window-type-float-check; do \
+		demands-attention-check desktop-toggle-check floating-center \
+		frame-extents-check fullscreen-titlebar-check moveresize-check \
+		moveresize-window-check moveresize-minsize-check \
+		moveresize-resize-dirs-check tagview-check title-toggle-check \
+		window-type-float-check; do \
 		echo "==> tests/$$t.sh :$$i"; \
 		./tests/$$t.sh ":$$i"; \
 		i=$$((i + 1)); \

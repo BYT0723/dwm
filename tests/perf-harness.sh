@@ -15,7 +15,7 @@
 #             so every switch parks/unparks the hidden ones (showhide)
 #   focus     Mod+j cycling: focus -> drawbar + drawtitles
 #   switcher  open/close the overlay: switchercollect -> switcherdraw
-#   showdesktop  press/release the hold: hide (and snapshot) every visible
+#   showdesktop  toggle desktop mode on and off: hide (and snapshot) every
 #                client, then restore
 #   mixed     status + tag + focus events in one loop
 #
@@ -145,8 +145,10 @@ run_work() {
     ;;
   showdesktop)
     while [ "$i" -lt "$ITER" ]; do
-      # xdotool key sends press+release, so the hold hides at press and
-      # restores at release; every pass runs hidewin() on each client
+      # desktop mode is a toggle: one press hides every client, the second
+      # restores; every pass runs hidewin() once per client
+      xdotool key --clearmodifiers super+shift+d
+      sleep 0.03
       xdotool key --clearmodifiers super+shift+d
       sleep 0.03
       i=$((i + 1))
