@@ -126,9 +126,13 @@ unknown clients) folds.
 - Closing unmaps the pane; folded icons keep their map state and their
   parent.
 - A click that reaches dwm anywhere other than the chevron closes an open
-  pane (bar, root, titlebar, client, pane background). Clicks on tray icons
-  go directly to the icon clients, so interacting with an open pane keeps it
-  open.
+  pane (bar, root, titlebar, client, pane background). While the pane is open
+  dwm also takes a sync `AnyButton` grab on the focused client, so a click
+  that the application would otherwise swallow still dismisses the pane. The
+  press is replayed afterwards (focus and stacking stay put) and configured
+  `ClkClientWin` bindings keep their more specific grabs. The grab follows a
+  keyboard focus change. Clicks on tray icons go directly to the icon
+  clients, so interacting with an open pane keeps it open.
 - Moving the chevron (a `tray_order` change, a new inline icon before it, a
   monitor change) re-anchors an open pane in the same layout pass.
 - `Mod+p` (`togglesystray`) toggles the pane. Holding `Mod+Shift+p`

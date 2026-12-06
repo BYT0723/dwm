@@ -304,6 +304,40 @@ wait_pane() { # $1 = wanted map_state
   return 1
 }
 
+client_geom() { # $1 = window id -> "x y w h" in root coordinates
+  xwininfo -id "$1" | awk '
+    /Absolute upper-left X:/ {x=$4}
+    /Absolute upper-left Y:/ {y=$4}
+    /^  Width:/ {w=$2}
+    /^  Height:/ {h=$2}
+    END {print x, y, w, h}'
+}
+
+wait_focus() { # $1 = window id
+  i=0
+  while [ "$i" -lt 40 ]; do
+    [ "$(xdotool getwindowfocus 2>/dev/null || true)" = "$1" ] && return 0
+    sleep 0.1
+    i=$((i + 1))
+  done
+  return 1
+}
+
+click_center() { # $1 = window id
+  set -- $(client_geom "$1")
+  xdotool mousemove --sync $(( $1 + $3 / 2 )) $(( $2 + $4 / 2 )) click 1 \
+    >/dev/null 2>&1 || true
+}
+
+ensure_pane_closed() {
+  snap
+  set -- $pane_geom
+  [ "$6" = "2" ] || return 0
+  btn_coords
+  xdotool mousemove --sync "$click_x" "$click_y" click 1 >/dev/null 2>&1 || true
+  wait_pane 0 || true
+}
+
 # open
 btn_coords
 xdotool mousemove --sync "$click_x" "$click_y" click 1 >/dev/null 2>&1 || true
@@ -399,6 +433,98 @@ else
   echo "FAIL: an outside click left the pane open"
   fail=1
 fi
+
+# Clicking a focused client's own content must still dismiss the pane: dwm
+# installs the pane-dismiss button grab on the focused window and replays the
+# press, so the application keeps receiving its clicks.
+cc -O1 -o "$WORK/paneclient" "$ROOT/tests/pane-client-probe.c" -lX11 ||
+  { echo "FAIL: cannot build the pane client probe"; exit 1; }
+client_cls="dwm-pane-client-$$"
+"$WORK/paneclient" "$DISPLAY" "${client_cls}a" "pane-client-1" 60 \
+  >"$WORK/client1.out" 2>&1 &
+C1=$!
+T_PIDS="$T_PIDS $C1"
+c1=$(t_wait_win pane-client-1 40) ||
+  { echo "FAIL: the first pane client never mapped"; exit 1; }
+if wait_focus "$c1"; then
+  echo "PASS: a fresh client owns the input focus"
+else
+  echo "FAIL: the first pane client never took the input focus"
+  fail=1
+fi
+btn_coords
+xdotool mousemove --sync "$click_x" "$click_y" click 1 >/dev/null 2>&1 || true
+if ! wait_pane 2; then
+  echo "FAIL: the chevron did not open the pane over a client"
+  fail=1
+fi
+click_center "$c1"
+if wait_pane 0; then
+  echo "PASS: a click in the focused client closed the pane"
+else
+  echo "FAIL: a click in the focused client left the pane open"
+  fail=1
+fi
+i=0
+while [ "$i" -lt 20 ] && ! grep -q '^release' "$WORK/client1.out" 2>/dev/null; do
+  sleep 0.1
+  i=$((i + 1))
+done
+check "the focused client still receives the click" \
+  "$(grep -c '^press' "$WORK/client1.out" 2>/dev/null || true)" "1"
+check "the focused client still receives the release" \
+  "$(grep -c '^release' "$WORK/client1.out" 2>/dev/null || true)" "1"
+
+# leave a clean closed state even when the check above failed
+ensure_pane_closed
+
+# A keyboard focus change while the pane is open must move the dismiss grab
+# with the focus: click the newly focused client to close the pane.
+"$WORK/paneclient" "$DISPLAY" "${client_cls}b" "pane-client-2" 60 \
+  >"$WORK/client2.out" 2>&1 &
+C2=$!
+T_PIDS="$T_PIDS $C2"
+c2=$(t_wait_win pane-client-2 40) ||
+  { echo "FAIL: the second pane client never mapped"; exit 1; }
+if wait_focus "$c2"; then
+  echo "PASS: a second client took the input focus"
+else
+  echo "FAIL: the second pane client never took the input focus"
+  fail=1
+fi
+btn_coords
+xdotool mousemove --sync "$click_x" "$click_y" click 1 >/dev/null 2>&1 || true
+if ! wait_pane 2; then
+  echo "FAIL: the chevron did not reopen the pane"
+  fail=1
+fi
+xdotool key --clearmodifiers super+j >/dev/null 2>&1 || true
+i=0
+while [ "$i" -lt 20 ] &&
+      [ "$(xdotool getwindowfocus 2>/dev/null || true)" = "$c2" ]; do
+  sleep 0.1
+  i=$((i + 1))
+done
+focused=$(xdotool getwindowfocus 2>/dev/null || true)
+if [ "$focused" = "$c2" ]; then
+  echo "FAIL: Mod+j did not move the input focus"
+  fail=1
+else
+  echo "PASS: Mod+j moved the input focus with the pane open"
+fi
+if [ -n "$focused" ]; then
+  click_center "$focused"
+fi
+if wait_pane 0; then
+  echo "PASS: a click in the newly focused client closed the pane"
+else
+  echo "FAIL: a click in the newly focused client left the pane open"
+  fail=1
+fi
+ensure_pane_closed
+kill "$C1" "$C2" 2>/dev/null || true
+wait "$C1" 2>/dev/null || true
+wait "$C2" 2>/dev/null || true
 
 # Mod+p toggles the pane
 xdotool key super+p >/dev/null 2>&1 || true

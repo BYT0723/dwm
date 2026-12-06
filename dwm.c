@@ -371,6 +371,7 @@ static void closeclient(Client *c);
 static void cleanup(void);
 static void cleanupmon(Monitor *mon);
 static void clientmessage(XEvent *e);
+static int clientwinbound(XButtonEvent *ev);
 static void configure(Client *c);
 static void configurenotify(XEvent *e);
 static void configurerequest(XEvent *e);
@@ -461,6 +462,7 @@ static int systraybtnvalid(void);
 static int systrayfoldcount(void);
 static int systrayfolded(Client *i);
 static int systrayfoldrank(void);
+static void systraygrabdismiss(Client *c);
 static Window systrayiconparent(Client *i);
 static int systrayicony(void);
 static void systraypaneclose(void);
@@ -997,9 +999,20 @@ focusclicked(Client *c) {
   XAllowEvents(dpy, ReplayPointer, CurrentTime);
 }
 
+static int clientwinbound(XButtonEvent *ev) {
+  unsigned int i;
+
+  for (i = 0; i < LENGTH(buttons); i++)
+    if (buttons[i].click == ClkClientWin && buttons[i].func &&
+        buttons[i].button == ev->button &&
+        CLEANMASK(buttons[i].mask) == CLEANMASK(ev->state))
+      return 1;
+  return 0;
+}
+
 void buttonpress(XEvent *e) {
   unsigned int click;
-  int i;
+  int i, paneclick;
   const BarSlot *s;
   Arg arg = {0};
   Client *c;
@@ -1016,9 +1029,18 @@ void buttonpress(XEvent *e) {
 
   /* an open flyout closes on any click outside the bar. Clicks on tray icons
      never reach dwm, so interacting with the pane itself keeps it open. */
+  paneclick = tray_show && systray && systray->paneopen &&
+              (c = wintoclient(ev->window)) && c == selmon->sel;
   if (tray_show && systray && systray->paneopen &&
       ev->window != selmon->barwin && ev->window != systray->btn)
     systraypaneclose();
+  /* the dismiss grab on the focused client caught a plain press its app would
+     otherwise swallow: dismiss above, then replay it so the client keeps its
+     click and focus/stacking stay untouched */
+  if (paneclick && !clientwinbound(ev)) {
+    XAllowEvents(dpy, ReplayPointer, CurrentTime);
+    return;
+  }
 
   if (ev->window == selmon->barwin) {
     hoverhide();
@@ -3900,6 +3922,7 @@ void focus(Client *c) {
     detachstack(c);
     attachstack(c);
     grabbuttons(c, 1);
+    systraygrabdismiss(c);
     if (c->frame != None)
       XSetWindowBorder(dpy, c->frame, scheme[SchemeSel][ColBorder].pixel);
     setfocus(c);
@@ -7299,6 +7322,17 @@ static void systraypanelayout(int mapicons, int refresh) {
   free(folded);
 }
 
+/* clicks in the already focused client never reach dwm, so an open flyout
+   could not see them. A sync passive grab on that window lets buttonpress()
+   dismiss the pane and replay the press; configured client bindings stay more
+   specific and keep matching ahead of the wildcard. */
+static void systraygrabdismiss(Client *c) {
+  if (!tray_show || !systray || !systray->paneopen || !c)
+    return;
+  XGrabButton(dpy, AnyButton, AnyModifier, c->win, False, BUTTONMASK,
+              GrabModeSync, GrabModeSync, None, None);
+}
+
 static void systraypaneopen(void) {
   Monitor *m;
 
@@ -7310,6 +7344,7 @@ static void systraypaneopen(void) {
   if (!systray->pane)
     return;
   systray->paneopen = 1;
+  systraygrabdismiss(selmon ? selmon->sel : NULL);
   /* size/place first, then map the pane before its children so a client
      gets a real MapNotify with a viewable parent and draws at the final
      icon size on the first open, not only after a toggle */
@@ -7324,6 +7359,8 @@ static void systraypaneclose(void) {
   if (!systray || !systray->paneopen)
     return;
   systray->paneopen = 0;
+  if (selmon && selmon->sel)
+    grabbuttons(selmon->sel, 1); /* drop the pane-dismiss wildcard grab */
   if (systray->pane)
     XUnmapWindow(dpy, systray->pane);
   systraybtnredraw();
