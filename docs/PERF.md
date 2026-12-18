@@ -161,6 +161,8 @@ tags 6/42、focus 8/55、mixed 14/82、switcher 12/110、showdesktop 47/178、cl
 
 ## glyphcache: 逐字符宽度缓存扩展到任意 codepoint (2026-08-20)
 
+> **已过时（2026-08-22 移除）**：`glyphcache[1024]` 已被 `778166c` revert 并由 `5fad52e` 移除；当前 `drw.c` 没有字符宽度缓存。保留原文仅作历史记录，见文末「文档更正」。
+
 | Idea | Baseline → Result | Verdict | Why |
 |------|-------------------|---------|-----|
 | charwidth[256] 单字节缓存 → glyphcache[1024] codepoint 哈希表 | FcCharSetHasChar 35.34% → 0.01%（100 samples） | **kept** | 状态栏文本几乎全为 3 字节 UTF-8（Nerd Font 图标/中文/emoji），原缓存仅覆盖单字节 ASCII 完全失效。字体链固定 → 同 codepoint 渲染字体唯一，宽度稳定。双路径收益：updatestatus 的 TEXTW 测量（25.15%）+ drawstatusbar 绘制（10.01%） |
@@ -231,6 +233,8 @@ drw.c `drw_clr_create`：静态 64 项缓存（name[8] + alpha + Clr），命中
 
 ## drw_text: 单字节字符宽度缓存 (2026-08-17)
 
+> **已过时（2026-08-22 移除）**：`charwidth`/`charvalid` 缓存已被 `5fad52e` 移除；当前 `drw.c` 没有字符宽度缓存。保留原文仅作历史记录，见文末「文档更正」。
+
 | Idea | Baseline → Result | Verdict | Why |
 |------|-------------------|---------|-----|
 | 缓存单字节字符在主字体上的宽度 | 字体测量 self ~54% → ~5%，drw_fontset_getwidth 60.8% → 9.9% children | **kept** | drw_text 是逐字符测量（render=0 测量 + render=1 绘制各一遍），每字符 XftCharExists+XftTextExtentsUtf8（内部 FcCharSetHasChar）。状态栏字符集有限，主字体渲染的 ASCII 字符第二帧起全命中，跳过 Xft 调用 |
@@ -253,3 +257,7 @@ drw.c `drw_text` 逐字符循环：`charwidth[256]/charvalid[256]` 静态缓存�
 - 剩余 ~5% 字体调用为非 ASCII/fallback 字符路径，不在缓存范围
 - 另发现绘制期二次测量（TEXTW 布局 + drw_text 内部）已被本缓存吸收，无需方案 2
 - 方案 2（绘制期跳过整段测量 / 全 ASCII 整段快速路径）评估后**放弃**：方案 1 后 drw_fontset_getwidth self 0.00%，二次测量已零 Xft 成本；且 fonts 配置 3 字体（Symbols/CaskaydiaCove/Noto CJK）混排，快速路径前提受限，剩余收益（纯 C 循环）<2%，在采样噪声内
+
+## 文档更正：文本宽度缓存已移除 (2026-12-18)
+
+`b9504f8`（2026-08-17）加入的单字节 `charwidth` 缓存和 `0f5e434`（2026-08-20）扩展的 `glyphcache[1024]` 多字节缓存均已不在当前代码中：`0f5e434` 于 2026-08-22 被 `778166c` revert，随后 `5fad52e`（`fix: 移除文本宽度缓存导致的cpu异常提升和非法字符导致的dwm进程卡死`）删除了剩余的单字节缓存。当前 `drw_text()` 没有任何字符宽度缓存；上方两节的 **kept** 结论只是当时的测量记录，不代表现状。若以后重新引入宽度缓存，需要覆盖 fallback 字体和非法 UTF-8 输入，并单独验证。
