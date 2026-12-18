@@ -355,7 +355,7 @@ struct Systray {
 };
 
 /* function declarations */
-static int activateclient(Client *c);
+static int activateclient(Client *c, int quiet);
 static void applyrules(Client *c);
 static int applysizehints(Client *c, int *x, int *y, int *w, int *h,
                           int interact);
@@ -1306,7 +1306,7 @@ void clientmessage(XEvent *e) {
     }
     if (policy_jump_on_activate) {
       if (c != selmon->sel)
-        activateclient(c);
+        activateclient(c, 0);
     } else if (c != selmon->sel && !c->isurgent) {
       seturgent(c, 1);
     }
@@ -3900,8 +3900,10 @@ void expose(XEvent *e) {
   }
 }
 
-void focus(Client *c) {
+static void focus_(Client *c, int quiet) {
   Client *p = selmon->sel;
+  Monitor *oldsel = selmon;
+  int clearedurgent = 0, hidsel = 0, rearranged = 0;
 
   if (!c || !ISVISIBLE(c))
     for (c = selmon->stack; c && (!ISVISIBLE(c) || HIDDEN(c)); c = c->snext);
@@ -3913,6 +3915,7 @@ void focus(Client *c) {
       if (c)
         arrange(c->mon);
       selmon->hidsel = 0;
+      hidsel = 1;
     }
   }
   if (c) {
@@ -3921,6 +3924,7 @@ void focus(Client *c) {
     if (c->isurgent) {
       seturgent(c, 0);
       clearattention(c); /* EWMH counterpart: WM unsets it once attended */
+      clearedurgent = 1;
     }
     detachstack(c);
     attachstack(c);
@@ -3938,10 +3942,28 @@ void focus(Client *c) {
   selmon->sel = c;
   if (c)
     updateicon(c);
-  if (c && focusclient(c->mon))
+  if (c && focusclient(c->mon)) {
     arrange_(c->mon, 0); /* keep the focused window in the single master slot */
-  drawbars();
-  drawtitles();
+    rearranged = 1;
+  }
+  /* The switcher commit only changes the selection on the current monitor
+     and tag: the bar selection marker may change, and only the old and new
+     focused titlebars change scheme. */
+  if (quiet && !hidsel && !rearranged && selmon == oldsel && c &&
+      ISVISIBLE(c) && !HIDDEN(c)) {
+    if (clearedurgent || p != c)
+      drawbar(selmon);
+    if (p && p != c && ISVISIBLE(p) && !HIDDEN(p))
+      drawtitle(p);
+    drawtitle(c);
+  } else {
+    drawbars();
+    drawtitles();
+  }
+}
+
+void focus(Client *c) {
+  focus_(c, 0);
 }
 
 /* there are some broken focus acquiring clients needing extra handling */
@@ -4853,9 +4875,9 @@ static void desktopoff(Monitor *m) {
 /* shared client activation for EWMH, desktop mode and the switcher:
    jump to the client's monitor and tag, revive it when hidden, then focus
    and restack. Returns 0 when c is no longer managed. */
-static int activateclient(Client *c) {
-  Monitor *m;
-  int tag;
+static int activateclient(Client *c, int quiet) {
+  Monitor *m, *oldsel = selmon;
+  int tag, plain;
 
   if (!c)
     return 0;
@@ -4864,15 +4886,22 @@ static int activateclient(Client *c) {
   if (!m)
     return 0;
   setcurrentmon(m);
+  plain = quiet && m == oldsel;
   tag = tagindex(c->tags);
   if (tag >= 0 && !(c->tags & selmon->tagset[selmon->seltags])) {
     Arg a = {.ui = 1u << tag};
 
     view(&a, KeyPressMask);
+    plain = 0;
   }
-  if (HIDDEN(c))
+  if (HIDDEN(c)) {
     showwin(c);
-  focus(c);
+    plain = 0;
+  }
+  if (plain && c->mon == selmon && ISVISIBLE(c))
+    focus_(c, 1);
+  else
+    focus(c);
   restack_(selmon, 0);
   return 1;
 }
@@ -5150,7 +5179,7 @@ static void switcherdrawstrip(void) {
 }
 
 static void switchercommit(Client *c) {
-  activateclient(c);
+  activateclient(c, 1);
 }
 
 /* the switcher row in keys[] is the single source of truth: its key

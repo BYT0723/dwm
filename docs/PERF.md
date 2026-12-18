@@ -68,6 +68,7 @@ worth the complexity. Numbers are medians unless noted.
 | `takesnapshot()` bails out when `hover_previews` is off | `showdesktop` 60, 3 clients | 73–75 Xvfb / 11–12 dwm ticks | 58–66 Xvfb / 10–11 dwm ticks | the desktop-mode entry hides every client; with previews off each hide paid a 1:1 staging copy, a scaled pixmap and an `XSync` that nothing read. The saved cost scales with hidden window count and area |
 | `showhide()` reads the root height once per arrange instead of once per hidden client | tagsmany 200, 15 clients over 5 tags | 15 / 97 ticks (dwm / Xvfb) | 10 / 80 | only the clients parked below need the screen height; one `XGetWindowAttributes` fills it in for the rest, dropping one synchronous round trip per hidden client |
 | `arrange_()`/`restack_()` take paint flags so a caller that just focused does not repaint the same bar and titlebars | tags 200, focus 200, mixed 200, showdesktop 200 | 9/45, 10/60, 16/89, 51/183 | 6/42, 8/55, 14/82, 47/178 | `focus()` paints with the final tagset and selection; the arrange that follows painted the same state again. Resized frames still repaint their titlebars (`DRAW_TITLES`); the bar does not depend on client geometry |
+| Switcher commit redraws one monitor bar and only the old/new focused titlebars instead of every monitor bar and every titlebar | switcher 200, 3 clients, 5 interleaved pairs | dwm 120.4 ms / Xvfb 990.7 ms | dwm 116.3 ms / Xvfb 982.5 ms | -3.4% dwm (5/5 pairs), -0.8% Xvfb, -1.1% total; same-monitor/tag commit still redraws selmon's bar (selection marker depends on `m->sel`) and skips unrelated titlebars; retains full repaint for monitor/tag/hidden/rearrange changes; benefit grows with more clients/monitors |
 
 ## Reverted / not pursued
 
@@ -78,10 +79,25 @@ worth the complexity. Numbers are medians unless noted.
 | Split `dwm.c` (bar/status/tooltip) into a module | not done | large structural change with no functional gain; `barparse.c` already isolates the unit-testable core |
 | Lazy font/icon init to shorten startup | median 46 ms on both trees; >60% of the samples are fontconfig `FcInit`/config parse + expat | not pursued | once per session; deferring it only moves the cost to the first draw and adds failure paths |
 | Skip `drawtitle()` for clients whose width/name/icon did not change | not measured | would remove ~1 of 3 titlebar paints per focus (see the detail below) | needs a dirty flag at every title mutation site; a missed one leaves a stale titlebar, and the paint is ~0.2 ms |
+| Cache `switcherwin_prepare()` geometry to skip redundant `drw_resize()`/`XMoveResizeWindow()` | old 13/131 vs new 13/134 ticks (median, 200 iterations) | neutral, inside noise; reverted |
+| Drop the switcher window `CWBackPixel` clear | Xvfb 1.275/1.320 s → 1.263/1.375 s; dwm 133/135 ms → 130/138 ms | neutral; reverted |
+| Keep per-client staging pixmaps between switcher opens | 1273/133 vs 1289/133 ms (Xvfb/dwm) | neutral; `stageclient()` still copies from the window on every call; reverted |
+| Return the measured width from `hoverellipsize()` to skip a second width measurement in the strip | cand1 dwm 100.5/100.7 ms vs cand2 103.1/103.1 ms | worse; reverted |
+| Batch switcher preview error trapping into one `XSync` instead of one per card | cand1 dwm 102.8/101.5 ms, Xvfb 919.5/928.0 ms vs cand3 dwm 97.7/100.1 ms, Xvfb 931.4/949.2 ms | neutral overall (client -3%, server +2%); reverted |
+| Skip the switcher commit bar repaint entirely | initial skip-bar candidate measured -17% dwm / -5% Xvfb, but left the bar tab selection marker stale when `m->sel` changed | regression caught in review; corrected to `drawbar(selmon)` and re-measured |
 
 ## Details
 
 Full method and numbers for the entries above that need more than a table row.
+
+## switcher commit: 只重画当前 monitor 的 bar 和焦点变化的 titlebar (2026-12-18)
+
+| Idea | Baseline → Result | Verdict | Why |
+|------|-------------------|---------|-----|
+| switcher 提交不再重画全部 monitor bar + 全部 titlebar | dwm 120.4 → 116.3 ms、Xvfb 990.7 → 982.5 ms（200 次，5 轮交替，schedstat CPU ns） | **kept** | switcher 提交只改变当前 monitor/tag 的选中窗口；`tabpaint()` 的选中标记依赖 `m->sel`，所以必须重画 `selmon` 的 bar（除非 p==c 且未清 urgency）；其它 monitor 的 bar 和无关 titlebar 不重画，只重画旧/新焦点 titlebar。`focus_()` 增加 quiet 路径，`activateclient()` 仅在同 monitor、无需 view/showwin/arrange 时走 quiet；其它路径保持原样。初版漏画 bar，review 发现后修正并重测 |
+
+### 方法
+`micro-harness.sh` 与仓库 harness 相同工作负载，但读取 `/proc/<pid>/schedstat`（CPU ns）以避开 10 ms tick 分辨率；旧版 71f9979 与修正版交替跑 5 轮，每轮 200 次 switcher。诊断版移除 overlay / commit / preview 后分别定位到 overlay 绘制、焦点提交重绘和预览合成成本（见上表尝试记录；回退尝试的对照数据在漏画 bar 的初版候选上测得）。
 
 ## focus/arrange: 每次动作只重绘一次 (2026-12-04)
 
