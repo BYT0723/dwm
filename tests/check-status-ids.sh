@@ -14,9 +14,10 @@
 #      - dwm-status.sh has no hardcoded \xNN block ids and every ${ST_*}
 #        resolves in the def (writer must use ST_*_BYTE);
 #      - every [$ST_*, key in dwm-statuscmd.sh resolves in the def and is
-#        backed by something that paints it: a writer block in dwm-status.sh
-#        or a tray_state_<key> function in dwm-tray.sh (no dead click
-#        actions; ~/.dwm moved the indicator icons into the XEMBED tray).
+#        backed by something that paints it: a writer block in dwm-status.sh,
+#        a tray_state_<key> function in dwm-tray.sh, or a key in dwm-tray.py's
+#        ST dict (no dead click actions; ~/.dwm moved the indicator icons
+#        into the XEMBED tray).
 #
 # Run: ./tests/check-status-ids.sh  (also runs as part of `make test`)
 # Override the writer location: DWM_STATUS_DIR=/path/to/scripts ./tests/check-status-ids.sh
@@ -115,13 +116,33 @@ else
   done
   info "writer emits ids:$emitted"
   # the tray daemon paints some indicators instead of the bar writer; its
-  # tray_state_<key> names are the def names in any case (mail -> Mail)
+  # tray_state_<key> names / ST dict keys are the def names in any case
+  # (mail -> Mail)
   tray_emitted=""
   if [ -f "$wdir/dwm-tray.sh" ]; then
     for key in $(sed -n 's/^tray_state_\([a-z0-9_]*\)().*/\1/p' "$wdir/dwm-tray.sh"); do
       n=$(def_num "$(printf '%s' "$key" | tr '[:lower:]' '[:upper:]')")
       [ -n "$n" ] && tray_emitted="$tray_emitted $n"
     done
+  fi
+  if [ -f "$wdir/dwm-tray.py" ]; then
+    # Python tray: ST = {"mail": 12, ...}, possibly spanning lines
+    for pair in $(sed -n '/^ST *= *{/,/}/p' "$wdir/dwm-tray.py" |
+      grep -o '"[A-Za-z0-9_]*"[[:space:]]*:[[:space:]]*[0-9][0-9]*' |
+      sed 's/"//g; s/[[:space:]]*:[[:space:]]*/=/'); do
+      key=${pair%%=*}
+      n=${pair#*=}
+      want=$(def_num "$(printf '%s' "$key" | tr '[:lower:]' '[:upper:]')")
+      if [ -z "$want" ]; then
+        err "dwm-tray.py ST key '$key' unknown in $DEF"
+      elif [ "$n" != "$want" ]; then
+        err "dwm-tray.py ST['$key'] id $n does not match $DEF ($want)"
+      else
+        tray_emitted="$tray_emitted $n"
+      fi
+    done
+  fi
+  if [ -f "$wdir/dwm-tray.sh" ] || [ -f "$wdir/dwm-tray.py" ]; then
     info "tray emits ids:$tray_emitted"
   fi
   if [ -f "$wdir/dwm-statuscmd.sh" ]; then
@@ -137,7 +158,7 @@ else
       elif ! contains "$def_real" "$base=$n"; then
         err "dwm-statuscmd.sh key [$key] is not an emittable block"
       elif ! contains "$emitted" "$n" && ! contains "$tray_emitted" "$n"; then
-        err "dwm-statuscmd.sh action [$key] (id $n) has no writer block in dwm-status.sh and no tray state in dwm-tray.sh"
+        err "dwm-statuscmd.sh action [$key] (id $n) has no writer block in dwm-status.sh and no tray state in dwm-tray.sh or dwm-tray.py"
       fi
     done
   else
