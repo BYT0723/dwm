@@ -8379,12 +8379,15 @@ static void updatewindowcolors(void) {
     wa.border_pixel = scheme[SchemeSystray][ColBorder].pixel;
     XChangeWindowAttributes(dpy, systray->win, CWBackPixel | CWBorderPixel,
                             &wa);
+    /* repaint gaps the icon children do not cover with the new background */
+    XClearWindow(dpy, systray->win);
   }
   if (systray->pane) {
     wa.background_pixel = scheme[SchemeSystray][ColBg].pixel;
     wa.border_pixel = scheme[SchemeSystray][ColBorder].pixel;
     XChangeWindowAttributes(dpy, systray->pane, CWBackPixel | CWBorderPixel,
                             &wa);
+    XClearWindow(dpy, systray->pane);
   }
   for (c = systray->icons; c; c = c->next)
     if (c->win) {

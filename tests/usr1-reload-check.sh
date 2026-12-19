@@ -21,6 +21,7 @@ command -v Xvfb >/dev/null || { echo "SKIP: Xvfb not installed"; exit 0; }
 command -v xterm >/dev/null || { echo "SKIP: xterm not installed"; exit 0; }
 command -v xdotool >/dev/null || { echo "SKIP: xdotool not installed"; exit 0; }
 command -v xrdb >/dev/null || { echo "SKIP: xrdb not installed"; exit 0; }
+command -v cc >/dev/null || { echo "SKIP: cc not installed"; exit 0; }
 python3 -c 'import Xlib' 2>/dev/null || { echo "SKIP: python3-Xlib not installed"; exit 0; }
 [ -x "$BIN" ] || { echo "FAIL: $BIN missing; build dwm first"; exit 1; }
 
@@ -101,6 +102,31 @@ elif cmd == 'bar':
   r = sum(b[2::4])
   g = sum(b[1::4])
   print('%d %d %d' % (r, g, n))
+elif cmd == 'tray':
+  w = d.get_selection_owner(d.intern_atom('_NET_SYSTEM_TRAY_S0'))
+  if not w:
+    print('none')
+  else:
+    g = w.get_geometry()
+    kids = []
+    for ch in w.query_tree().children:
+      kg = ch.get_geometry()
+      kids.append((ch.id, kg.x, kg.y, kg.width, kg.height))
+    gap = '-'
+    for yy in range(1, max(2, g.height - 1)):
+      for xx in range(1, max(2, g.width - 1)):
+        if not any(cx <= xx < cx + cw and cy <= yy < cy + chh
+                   for _, cx, cy, cw, chh in kids):
+          gap = pix(g.x + xx, g.y + yy)
+          break
+      if gap != '-':
+        break
+    icon = '-'
+    if kids:
+      _, cx, cy, cw, chh = kids[0]
+      icon = pix(g.x + cx + cw // 2, g.y + cy + chh // 2)
+    print('%d %d %d %d %d %d %s %s' % (w.id, g.x, g.y, g.width, g.height,
+                                       len(kids), gap, icon))
 PY
 probe() { python3 "$WORK/probe.py" "$@"; }
 
@@ -136,6 +162,11 @@ done
 [ -n "$WID" ] || { echo "FAIL: xterm window did not appear"; exit 1; }
 sleep 0.4
 
+# dock a plain tray icon so the owner's uncovered background gaps are exercised
+cc -O1 -Wall -o "$WORK/dwmdock" "$ROOT/tests/systray-dock-probe.c" -lX11
+"$WORK/dwmdock" "$DISPLAY" hold >/dev/null 2>&1 &
+DOCKPID=$!
+
 set -- $(probe frame "$WID")
 FRAME=$1 FX=$2 FY=$3 FW=$4 FH=$5 FBW=$6
 [ "$FBW" -gt 0 ] || { echo "FAIL: client frame has no border"; exit 1; }
@@ -146,8 +177,24 @@ read BAR_R_OLD BAR_G_OLD BAR_N_OLD <<EOF
 $(probe bar)
 EOF
 TRAY_OLD=$(probe owner)
+# wait for the dock icon to be adopted by the tray owner
+i=0
+while [ "$i" -lt 30 ]; do
+  TRAY_INFO=$(probe tray)
+  set -- $TRAY_INFO
+  [ "$1" != none ] && [ "$6" -gt 0 ] && break
+  sleep 0.1
+  i=$((i + 1))
+done
+[ "$i" -lt 30 ] || { echo "FAIL: tray icon was not docked ($TRAY_INFO)"; exit 1; }
+set -- $TRAY_INFO
+TRAY_GAP_OLD=$7 TRAY_ICON_OLD=$8
 [ "$BORDER_OLD" = cc33cc ] || {
   echo "FAIL: baseline frame border is $BORDER_OLD, want cc33cc"
+  exit 1
+}
+[ "$TRAY_GAP_OLD" = cc33cc ] || {
+  echo "FAIL: baseline tray gap is $TRAY_GAP_OLD, want cc33cc"
   exit 1
 }
 [ "$(wc -l <"$HOME/autostart.log")" -eq 1 ] || {
@@ -181,6 +228,9 @@ read BAR_R_NEW BAR_G_NEW BAR_N_NEW <<EOF
 $(probe bar)
 EOF
 TRAY_NEW=$(probe owner)
+TRAY_INFO=$(probe tray)
+set -- $TRAY_INFO
+TRAY_GAP_NEW=$7 TRAY_ICON_NEW=$8
 
 [ "$BORDER_NEW" = 33cc33 ] || {
   echo "FAIL: frame border stayed $BORDER_NEW after SIGUSR1 (want 33cc33)"
@@ -211,6 +261,15 @@ case "$TRAY_OLD $TRAY_NEW" in
     }
     ;;
 esac
+[ "$TRAY_GAP_NEW" = 33cc33 ] || {
+  echo "FAIL: systray owner gap stayed $TRAY_GAP_NEW after SIGUSR1 (want 33cc33)"
+  exit 1
+}
+[ "$TRAY_ICON_NEW" = 33cc33 ] || {
+  echo "FAIL: docked tray icon stayed $TRAY_ICON_NEW after SIGUSR1 (want 33cc33)"
+  exit 1
+}
+kill "$DOCKPID" 2>/dev/null || true
 [ "$(wc -l <"$HOME/autostart.log")" -eq 1 ] || {
   echo "FAIL: SIGUSR1 reran autostart (count $(wc -l <"$HOME/autostart.log"))"
   exit 1
