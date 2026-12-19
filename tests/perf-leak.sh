@@ -72,6 +72,13 @@ while [ "$i" -lt "$ITER" ]; do
   sleep 0.02
   i=$((i + 1))
 done
+# live theme reload path: free/rebuild schemes and repaint in place
+i=0
+while [ "$i" -lt 20 ]; do
+  kill -USR1 "$DWMPID"
+  sleep 0.02
+  i=$((i + 1))
+done
 # overlay, hold, tooltip, then unmanage two clients
 xdotool key --clearmodifiers super+grave
 sleep 0.2

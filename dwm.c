@@ -47,6 +47,7 @@
 #include <X11/Xft/Xft.h>
 #include <poll.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <time.h>
 
 #include <Imlib2.h>
@@ -436,6 +437,7 @@ static void focusstackvis(const Arg *arg, unsigned int event);
 static void freehspic(Client *c);
 static void freestage(Client *c);
 static void freeicon(Client *c);
+static void freeschemes(void);
 static void fullscreen(const Arg *arg, unsigned int event);
 static Atom getatomprop(Client *c, Atom prop);
 static int getatomlist(Client *c, Atom prop, Atom *out, int max);
@@ -491,6 +493,7 @@ static void initfonts(void);
 static void initmetrics(void);
 static void initschemes(void);
 static void initscreen(void);
+static void initreloadpipe(void);
 static void keyevent(XEvent *e);
 static void leavenotify(XEvent *e);
 static void killclient(const Arg *arg, unsigned int event);
@@ -510,6 +513,7 @@ static void propertynotify(XEvent *e);
 static void quit(const Arg *arg, unsigned int event);
 static Monitor *recttomon(int x, int y, int w, int h);
 static void removesystrayicon(Client *i);
+static void reloadtheme(void);
 static void resize(Client *c, int x, int y, int w, int h, int interact);
 static void resizebarwin(Monitor *m);
 static unsigned int barwininnerw(Monitor *m);
@@ -548,6 +552,7 @@ static void showwin(Client *c);
 static void sigchld(int unused);
 static void sighup(int unused);
 static void sigterm(int unused);
+static void sigusr1(int unused);
 static void spawn(const Arg *arg, unsigned int event);
 static void runwindowhook(Client *c, const char *action);
 static int statusblock_idx(int id);
@@ -620,6 +625,7 @@ static void updatenumlockmask(void);
 static void updatesizehints(Client *c);
 static void updatestatus(void);
 static void updatesystray(int flag);
+static void updatewindowcolors(void);
 static Window traywin(void);
 static void updatesystrayicongeom(Client *i, int w, int h);
 static void updatesystrayiconstate(Client *i, XPropertyEvent *ev);
@@ -711,6 +717,8 @@ static Atom motifwmhints = None;   /* _MOTIF_WM_HINTS: decorations == 0 → self
 static Atom gtkframeextents = None; /* _GTK_FRAME_EXTENTS present → GTK CSD window */
 static int restart = 0;
 static int running = 1;
+static volatile sig_atomic_t reloadpending = 0;
+static int reloadpipe[2] = {-1, -1};
 static Cur *cursor[CurLast];
 /* one themed resize cursor per EWMH direction (0=TL .. 7=L) */
 static Cur *sizecursor[8];
@@ -1087,16 +1095,17 @@ void buttonpress(XEvent *e) {
       buttons[i].arg.i == 0 ? &arg : &buttons[i].arg, KeyPressMask);
 }
 
-/* SIGHUP/SIGTERM are installed in setup(); execvp() resets their disposition
-   to SIG_DFL. Keep them blocked across the exec and unblock only once the new
-   image has installed its handlers, so a signal delivered during startup
-   cannot take the default action and kill dwm before setup() runs. */
+/* SIGHUP/SIGTERM/SIGUSR1 are installed in setup(); execvp() resets their
+   disposition to SIG_DFL. Keep them blocked across the exec and unblock only
+   once the new image has installed its handlers, so a signal delivered during
+   startup cannot take the default action and kill dwm before setup() runs. */
 void blockrestartsignals(int block) {
   sigset_t set;
 
   sigemptyset(&set);
   sigaddset(&set, SIGHUP);
   sigaddset(&set, SIGTERM);
+  sigaddset(&set, SIGUSR1);
   sigprocmask(block ? SIG_BLOCK : SIG_UNBLOCK, &set, NULL);
 }
 
@@ -1107,6 +1116,23 @@ void checkotherwm(void) {
   XSync(dpy, False);
   XSetErrorHandler(xerror);
   XSync(dpy, False);
+}
+
+static void freeschemes(void) {
+  size_t i;
+
+  if (!scheme)
+    return;
+  for (i = 0; i < LENGTH(colors) + 1; i++) {
+    if (!scheme[i])
+      continue;
+    XftColorFree(dpy, visual, cmap, &scheme[i][ColFg]);
+    XftColorFree(dpy, visual, cmap, &scheme[i][ColBg]);
+    XftColorFree(dpy, visual, cmap, &scheme[i][ColBorder]);
+    free(scheme[i]);
+  }
+  free(scheme);
+  scheme = NULL;
 }
 
 void cleanup(void) {
@@ -1145,13 +1171,7 @@ void cleanup(void) {
     drw_cur_free(drw, cursor[i]);
   for (i = 0; i < 8; i++)
     drw_cur_free(drw, sizecursor[i]);
-  for (i = 0; i < LENGTH(colors) + 1; i++) {
-    XftColorFree(dpy, visual, cmap, &scheme[i][ColFg]);
-    XftColorFree(dpy, visual, cmap, &scheme[i][ColBg]);
-    XftColorFree(dpy, visual, cmap, &scheme[i][ColBorder]);
-    free(scheme[i]);
-  }
-  free(scheme);
+  freeschemes();
   if (toolwin != None) {
     /* tooldrw shares fonts_set with drw (hovershow swaps it in and back);
        don't let drw_free release it twice. Its scheme pointer aliased one of
@@ -5324,13 +5344,38 @@ static void xrdb_color(XrmDatabase xrdb, const char *name, char *dest) {
   dest[7] = '\0';
 }
 
-void loadxrdb() {
+/* read the root RESOURCE_MANAGER property directly; XResourceManagerString
+   caches the value from XOpenDisplay and would return the startup palette */
+static char *rootresourcemanager(void) {
+  Atom type;
+  int format;
+  unsigned long n, after;
+  unsigned char *prop = NULL;
+  char *res;
+
+  if (XGetWindowProperty(dpy, DefaultRootWindow(dpy), XA_RESOURCE_MANAGER, 0,
+                         0x1fffffffL, False, XA_STRING, &type, &format, &n,
+                         &after, &prop) != Success)
+    return NULL;
+  if (!prop || type != XA_STRING || format != 8 || n == 0) {
+    if (prop)
+      XFree(prop);
+    return NULL;
+  }
+  res = ecalloc(n + 1, 1);
+  memcpy(res, prop, n);
+  XFree(prop);
+  return res;
+}
+
+void loadxrdb(void) {
   XrmDatabase xrdb;
-  char *resm = XResourceManagerString(dpy);
+  char *resm = rootresourcemanager();
 
   if (resm == NULL)
     return;
   xrdb = XrmGetStringDatabase(resm);
+  free(resm);
   if (xrdb == NULL)
     return;
   xrdb_color(xrdb, "dwm.col_black", col_black);
@@ -6078,7 +6123,10 @@ void run(void) {
     /* poll is the single blocking point: it wakes on X events, on the
        hover delay, or on the preview refresh interval; timeout -1
        blocks indefinitely when no hover is pending */
-    struct pollfd pfd = {.fd = ConnectionNumber(dpy), .events = POLLIN};
+    struct pollfd pfd[2] = {
+      {.fd = ConnectionNumber(dpy), .events = POLLIN},
+      {.fd = reloadpipe[0], .events = POLLIN},
+    };
     int timeout = -1;
     if (hoverarm)
       timeout = MAX((int)(hoverstart + hover_delay - hovernow()), 0);
@@ -6094,7 +6142,19 @@ void run(void) {
       int t = rem > 0 ? (int)rem : 0;
       timeout = (timeout < 0) ? t : MIN(timeout, t);
     }
-    int r = poll(&pfd, 1, timeout);
+    int r = poll(pfd, 2, timeout);
+    /* drain before reading the flag: a signal racing the read leaves the flag
+       set for this pass or a fresh byte for the next one, never both lost */
+    if (reloadpending || (pfd[1].revents & POLLIN)) {
+      char buf[64];
+
+      while (read(reloadpipe[0], buf, sizeof buf) > 0)
+        ;
+      if (reloadpending) {
+        reloadpending = 0;
+        reloadtheme();
+      }
+    }
     /* service the tray re-broadcast on every wakeup, not only on a poll
        timeout: a busy X connection (status updates, exposes) would otherwise
        keep poll returning events and the deadline would never be reached */
@@ -6585,6 +6645,21 @@ static void initcursors(void) {
     sizecursor[i] = drw_cur_create_named(drw, sizenames[i], sizeshapes[i]);
 }
 
+/* install the non-blocking self-pipe the SIGUSR1 handler writes to; poll()
+   watches it so an idle event loop wakes for a live theme reload */
+static void initreloadpipe(void) {
+  int i;
+
+  if (pipe(reloadpipe) < 0)
+    die("cannot create reload pipe:");
+  for (i = 0; i < 2; i++) {
+    if (fcntl(reloadpipe[i], F_SETFL,
+              fcntl(reloadpipe[i], F_GETFL) | O_NONBLOCK) < 0 ||
+        fcntl(reloadpipe[i], F_SETFD, FD_CLOEXEC) < 0)
+      die("cannot configure reload pipe:");
+  }
+}
+
 /* init appearance */
 static void initschemes(void) {
   int i;
@@ -6689,8 +6764,16 @@ static void initevents(void) {
 }
 
 void setup(void) {
+  struct sigaction sa = {0};
+
   /* clean up any zombies immediately */
   sigchld(0);
+  initreloadpipe();
+  sa.sa_handler = sigusr1;
+  sigemptyset(&sa.sa_mask);
+  sa.sa_flags = SA_RESTART;
+  if (sigaction(SIGUSR1, &sa, NULL) < 0)
+    die("cannot install SIGUSR1 handler:");
 
   signal(SIGHUP, sighup);
   signal(SIGTERM, sigterm);
@@ -6766,6 +6849,20 @@ void sighup(int unused) {
 void sigterm(int unused) {
   Arg a = {.i = 0};
   quit(&a, KeyPressMask);
+}
+
+void sigusr1(int unused) {
+  int saved = errno;
+  ssize_t ignored;
+  unsigned char b = 1;
+
+  (void)unused;
+  reloadpending = 1;
+  if (reloadpipe[1] >= 0) {
+    ignored = write(reloadpipe[1], &b, 1);
+    (void)ignored;
+  }
+  errno = saved;
 }
 
 void spawn(const Arg *arg, unsigned int event) {
@@ -8252,6 +8349,67 @@ void updatesystray(int flag) {
 
   if (updatebar)
     drawbar(m);
+}
+
+/* window attributes that cache palette pixels instead of repainting them */
+static void updatewindowcolors(void) {
+  Monitor *m;
+  Client *c;
+  XSetWindowAttributes wa = {0};
+
+  for (m = mons; m; m = m->next) {
+    if (m->barwin) {
+      wa.background_pixel = flatbar ? scheme[SchemeSystray][ColBg].pixel : 0;
+      wa.border_pixel = flatbar ? scheme[SchemeSystray][ColBorder].pixel : 0;
+      XChangeWindowAttributes(dpy, m->barwin, CWBackPixel | CWBorderPixel,
+                              &wa);
+    }
+    if (m->tagwin)
+      XSetWindowBackground(dpy, m->tagwin, scheme[SchemeTooltip][ColBg].pixel);
+    for (c = m->clients; c; c = c->next)
+      if (c->frame != None)
+        XSetWindowBorder(dpy, c->frame,
+                         (c == m->sel ? scheme[SchemeSel]
+                                      : scheme[SchemeNorm])[ColBorder].pixel);
+  }
+  if (!systray)
+    return;
+  if (!flatbar && systray->win) {
+    wa.background_pixel = scheme[SchemeSystray][ColBg].pixel;
+    wa.border_pixel = scheme[SchemeSystray][ColBorder].pixel;
+    XChangeWindowAttributes(dpy, systray->win, CWBackPixel | CWBorderPixel,
+                            &wa);
+  }
+  if (systray->pane) {
+    wa.background_pixel = scheme[SchemeSystray][ColBg].pixel;
+    wa.border_pixel = scheme[SchemeSystray][ColBorder].pixel;
+    XChangeWindowAttributes(dpy, systray->pane, CWBackPixel | CWBorderPixel,
+                            &wa);
+  }
+  for (c = systray->icons; c; c = c->next)
+    if (c->win) {
+      wa.background_pixel = scheme[SchemeSystray][ColBg].pixel;
+      XChangeWindowAttributes(dpy, c->win, CWBackPixel, &wa);
+      XSetWindowBackgroundPixmap(dpy, c->win, ParentRelative);
+    }
+}
+
+/* SIGUSR1: reload X resources and rebuild color schemes without a restart */
+static void reloadtheme(void) {
+  hoverhide();
+  freeschemes();
+  loadxrdb();
+  initschemes();
+  drw_setscheme(drw, scheme[SchemeNorm]);
+  if (tooldrw)
+    drw_setscheme(tooldrw, scheme[SchemeTooltip]);
+  if (switchdrw)
+    drw_setscheme(switchdrw, scheme[SchemeTooltip]);
+  updatewindowcolors();
+  drawbars();
+  updatesystray(2);
+  drawtitles();
+  XSync(dpy, False);
 }
 
 void updatesystrayicongeom(Client *i, int w, int h) {

@@ -75,6 +75,7 @@ smoke: dwm
 	./tests/systray-fold-check.sh
 	./tests/bar-slot-budget-check.sh
 	./tests/hot-restart-check.sh
+	./tests/usr1-reload-check.sh
 	./tests/ewmh-state-check.sh
 
 clean:
