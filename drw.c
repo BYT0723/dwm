@@ -915,8 +915,10 @@ void drw_font_getexts(Fnt *font, const char *text, unsigned int len,
 /* Themed cursor with core fallback: try each Xcursor name in order so the
    grab cursors follow Xcursor.theme (e.g. Bibata); a missing theme or name
    falls back to the legacy core shape, i.e. today's behavior. */
-Cur *drw_cur_create_named(Drw *drw, const char *names[], int shape) {
+Cur *drw_cur_create_named(Drw *drw, const char *names[], int shape,
+                          const char *theme, int size) {
   Cur *cur;
+  XcursorImages *images;
   int i;
 
   if (!drw || !(cur = ecalloc(1, sizeof(Cur))))
@@ -924,7 +926,11 @@ Cur *drw_cur_create_named(Drw *drw, const char *names[], int shape) {
 
   cur->cursor = None;
   for (i = 0; names[i]; i++) {
-    cur->cursor = XcursorLibraryLoadCursor(drw->dpy, names[i]);
+    images = XcursorLibraryLoadImages(names[i], theme, size);
+    if (images) {
+      cur->cursor = XcursorImagesLoadCursor(drw->dpy, images);
+      XcursorImagesDestroy(images);
+    }
     if (cur->cursor)
       break;
   }

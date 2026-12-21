@@ -57,6 +57,50 @@ theme "$WORK/old.xrdb" "$OLD"
 theme "$WORK/new.xrdb" "$NEW"
 printf 'dwm.col_cyan: not-a-colour\n' >"$WORK/bad.xrdb"
 
+CURSOR_TEST=1
+CUR_OLD_THEME=Adwaita
+CUR_NEW_THEME=Bibata-Modern-Ice
+if [ ! -f "/usr/share/icons/$CUR_OLD_THEME/cursors/left_ptr" ] || \
+   [ ! -f "/usr/share/icons/$CUR_NEW_THEME/cursors/left_ptr" ]; then
+	CURSOR_TEST=0
+fi
+if [ "$CURSOR_TEST" = 1 ]; then
+	printf 'Xcursor.theme: %s\nXcursor.size: 24\n' "$CUR_OLD_THEME" >>"$WORK/old.xrdb"
+	printf 'Xcursor.theme: %s\nXcursor.size: 32\n' "$CUR_NEW_THEME" >>"$WORK/new.xrdb"
+	cat >"$WORK/cursorprobe.c" <<'C'
+#include <X11/Xlib.h>
+#include <X11/extensions/Xfixes.h>
+#include <stdint.h>
+#include <stdio.h>
+
+int main(void) {
+	Display *d = XOpenDisplay(NULL);
+	XFixesCursorImage *img;
+	uint64_t h = 1469598103934665603ULL;
+	int i;
+
+	if (!d)
+		return 1;
+	img = XFixesGetCursorImage(d);
+	if (!img)
+		return 1;
+	for (i = 0; i < img->width * img->height; i++) {
+		h ^= (uint64_t)img->pixels[i];
+		h *= 1099511628211ULL;
+	}
+	printf("%d %d %d %d %llx\n", img->width, img->height,
+	       img->xhot, img->yhot, (unsigned long long)h);
+	XFree(img);
+	XCloseDisplay(d);
+	return 0;
+}
+C
+	if ! cc -O1 -Wall -o "$WORK/cursorprobe" "$WORK/cursorprobe.c" -lX11 -lXfixes 2>/dev/null; then
+		echo "SKIP: cursor reload assertions (Xfixes dev unavailable)"
+		CURSOR_TEST=0
+	fi
+fi
+
 cat >"$WORK/probe.py" <<'PY'
 import sys
 from Xlib import X, display
@@ -130,6 +174,12 @@ elif cmd == 'tray':
 PY
 probe() { python3 "$WORK/probe.py" "$@"; }
 
+cursor_probe() {
+	xdotool mousemove "$1" "$2"
+	sleep 0.1
+	"$WORK/cursorprobe"
+}
+
 t_xvfb_ready() {
   xrdb -load "$WORK/old.xrdb"
 }
@@ -171,6 +221,10 @@ set -- $(probe frame "$WID")
 FRAME=$1 FX=$2 FY=$3 FW=$4 FH=$5 FBW=$6
 [ "$FBW" -gt 0 ] || { echo "FAIL: client frame has no border"; exit 1; }
 FOCUS=$(probe focus)
+CUR_OLD=
+if [ "$CURSOR_TEST" = 1 ]; then
+	CUR_OLD=$(cursor_probe $((FX + FBW + 5)) $((FY + FBW + 5)))
+fi
 BORDER_OLD=$(probe pixel $((FX + FW / 2)) "$FY")
 TITLE_OLD=$(probe pixel $((FX + FBW + 5)) $((FY + FBW + 5)))
 read BAR_R_OLD BAR_G_OLD BAR_N_OLD <<EOF
@@ -222,6 +276,14 @@ set -- $(probe frame "$WID")
   echo "FAIL: focus changed on reload"
   exit 1
 }
+if [ "$CURSOR_TEST" = 1 ]; then
+	CUR_NEW=$(cursor_probe $((FX + FBW + 5)) $((FY + FBW + 5)))
+	[ -n "$CUR_NEW" ] || { echo "FAIL: cursor probe returned no output"; exit 1; }
+	[ "$CUR_NEW" != "$CUR_OLD" ] || {
+		echo "FAIL: cursor did not reload on SIGUSR1 (still $CUR_OLD)"
+		exit 1
+	}
+fi
 BORDER_NEW=$(probe pixel $((FX + FW / 2)) "$FY")
 TITLE_NEW=$(probe pixel $((FX + FBW + 5)) $((FY + FBW + 5)))
 read BAR_R_NEW BAR_G_NEW BAR_N_NEW <<EOF
@@ -309,6 +371,13 @@ kill -0 "$DWMPID" 2>/dev/null || {
   echo "FAIL: malformed colour reset the previous palette"
   exit 1
 }
+if [ "$CURSOR_TEST" = 1 ]; then
+	CUR_AFTER_BAD=$(cursor_probe $((FX + FBW + 5)) $((FY + FBW + 5)))
+	[ "$CUR_AFTER_BAD" = "$CUR_NEW" ] || {
+		echo "FAIL: cursor changed on malformed xrdb"
+		exit 1
+	}
+fi
 xrdb -remove
 kill -USR1 "$DWMPID"
 sleep 0.3
@@ -322,4 +391,11 @@ kill -0 "$DWMPID" 2>/dev/null || {
   exit 1
 }
 
+if [ "$CURSOR_TEST" = 1 ]; then
+	CUR_AFTER_REMOVE=$(cursor_probe $((FX + FBW + 5)) $((FY + FBW + 5)))
+	[ "$CUR_AFTER_REMOVE" = "$CUR_NEW" ] || {
+		echo "FAIL: cursor changed on missing xrdb"
+		exit 1
+	}
+fi
 echo "PASS: SIGUSR1 reloaded colours in place (pid $DWMPID, bar/title/border/systray)"

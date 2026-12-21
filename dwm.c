@@ -22,6 +22,7 @@
  */
 #include <X11/X.h>
 #include <X11/Xatom.h>
+#include <X11/Xcursor/Xcursor.h>
 #include <X11/Xlib.h>
 #include <X11/Xproto.h>
 #include <X11/Xresource.h>
@@ -722,6 +723,9 @@ static int reloadpipe[2] = {-1, -1};
 static Cur *cursor[CurLast];
 /* one themed resize cursor per EWMH direction (0=TL .. 7=L) */
 static Cur *sizecursor[8];
+static char *cursortheme = NULL;
+static int cursorsize = 0;
+static int cursorsdirty = 1;
 static const char *sizenames[8][3] = {
   { "nw-resize", "top_left_corner", NULL },
   { "n-resize", "top_side", NULL },
@@ -1171,6 +1175,7 @@ void cleanup(void) {
     drw_cur_free(drw, cursor[i]);
   for (i = 0; i < 8; i++)
     drw_cur_free(drw, sizecursor[i]);
+  free(cursortheme);
   freeschemes();
   if (toolwin != None) {
     /* tooldrw shares fonts_set with drw (hovershow swaps it in and back);
@@ -5389,6 +5394,74 @@ void loadxrdb(void) {
   XrmDestroyDatabase(xrdb);
 }
 
+static char *xrdb_string(XrmDatabase xrdb, const char *name) {
+  char *type, *s;
+  XrmValue value;
+  size_t len;
+
+  if (!XrmGetResource(xrdb, name, NULL, &type, &value) || !value.addr)
+    return NULL;
+  len = 0;
+  while (len < value.size && value.addr[len])
+    len++;
+  while (len > 0 && (value.addr[len - 1] == ' ' || value.addr[len - 1] == '\t'))
+    len--;
+  if (len == 0)
+    return NULL;
+  s = ecalloc(len + 1, 1);
+  memcpy(s, value.addr, len);
+  return s;
+}
+
+static void loadcursorresources(void) {
+  XrmDatabase xrdb;
+  XrmValue value;
+  char *resm, *theme = NULL, *type, *s;
+  const char *env;
+  int size = 0;
+
+  if ((env = getenv("XCURSOR_THEME")) && *env) {
+    theme = ecalloc(strlen(env) + 1, 1);
+    strcpy(theme, env);
+  }
+  if ((env = getenv("XCURSOR_SIZE")) && atoi(env) > 0)
+    size = atoi(env);
+  if (!theme || size <= 0) {
+    resm = rootresourcemanager();
+    if (resm) {
+      xrdb = XrmGetStringDatabase(resm);
+      free(resm);
+      if (xrdb) {
+        if (!theme)
+          theme = xrdb_string(xrdb, "Xcursor.theme");
+        if (size <= 0 && XrmGetResource(xrdb, "Xcursor.size", NULL, &type, &value) && value.addr) {
+          s = ecalloc(value.size + 1, 1);
+          memcpy(s, value.addr, value.size);
+          size = atoi(s);
+          free(s);
+          if (size <= 0 || size > 1024)
+            size = 0;
+        }
+        XrmDestroyDatabase(xrdb);
+      }
+    }
+  }
+  if (!theme) {
+    env = cursortheme ? cursortheme : XcursorGetTheme(dpy);
+    if (!env || !*env)
+      env = "default";
+    theme = ecalloc(strlen(env) + 1, 1);
+    strcpy(theme, env);
+  }
+  if (size <= 0)
+    size = cursorsize > 0 ? cursorsize : XcursorGetDefaultSize(dpy);
+  if (!cursortheme || cursorsize != size || strcmp(cursortheme, theme) != 0)
+    cursorsdirty = 1;
+  free(cursortheme);
+  cursortheme = theme;
+  cursorsize = size;
+}
+
 
 void layoutmenu(const Arg *arg, unsigned int event) {
   FILE *p;
@@ -6633,16 +6706,64 @@ static void initatoms(void) {
   gtkframeextents = XInternAtom(dpy, "_GTK_FRAME_EXTENTS", False);
 }
 
-/* init cursors (themed via libXcursor, core shape as fallback) */
-static void initcursors(void) {
-  static const char *normal[] = { "left_ptr", NULL };
-  static const char *move[] = { "move", "fleur", NULL };
+static void createcursors(Cur **normal, Cur **move, Cur **size,
+                          const char *theme, int sz) {
+  static const char *normalnames[] = { "left_ptr", NULL };
+  static const char *movenames[] = { "move", "fleur", NULL };
   int i;
 
-  cursor[CurNormal] = drw_cur_create_named(drw, normal, XC_left_ptr);
-  cursor[CurMove] = drw_cur_create_named(drw, move, XC_fleur);
+  *normal = drw_cur_create_named(drw, normalnames, XC_left_ptr, theme, sz);
+  *move = drw_cur_create_named(drw, movenames, XC_fleur, theme, sz);
   for (i = 0; i < 8; i++)
-    sizecursor[i] = drw_cur_create_named(drw, sizenames[i], sizeshapes[i]);
+    size[i] = drw_cur_create_named(drw, sizenames[i], sizeshapes[i], theme, sz);
+}
+
+/* init cursors (themed via libXcursor, core shape as fallback) */
+static void initcursors(void) {
+  loadcursorresources();
+  createcursors(&cursor[CurNormal], &cursor[CurMove], sizecursor, cursortheme, cursorsize);
+  cursorsdirty = 0;
+}
+
+static void reloadcursors(void) {
+  Cur *newcursor[CurLast] = {0}, *newsizecursor[8] = {0};
+  Cur *oldcursor[CurLast], *oldsizecursor[8];
+  Client *c;
+  Monitor *m;
+  int i;
+
+  loadcursorresources();
+  if (!cursorsdirty)
+    return;
+  createcursors(&newcursor[CurNormal], &newcursor[CurMove], newsizecursor, cursortheme, cursorsize);
+  if (!newcursor[CurNormal] || !newcursor[CurMove]) {
+    for (i = 0; i < CurLast; i++)
+      drw_cur_free(drw, newcursor[i]);
+    for (i = 0; i < 8; i++)
+      drw_cur_free(drw, newsizecursor[i]);
+    return;
+  }
+  for (i = 0; i < CurLast; i++) {
+    oldcursor[i] = cursor[i];
+    cursor[i] = newcursor[i];
+  }
+  for (i = 0; i < 8; i++) {
+    oldsizecursor[i] = sizecursor[i];
+    sizecursor[i] = newsizecursor[i];
+  }
+  XDefineCursor(dpy, root, cursor[CurNormal]->cursor);
+  for (m = mons; m; m = m->next) {
+    for (c = m->clients; c; c = c->next)
+      if (c->frame != None)
+        XDefineCursor(dpy, c->frame, cursor[CurNormal]->cursor);
+    if (m->barwin != None)
+      XDefineCursor(dpy, m->barwin, cursor[CurNormal]->cursor);
+  }
+  for (i = 0; i < CurLast; i++)
+    drw_cur_free(drw, oldcursor[i]);
+  for (i = 0; i < 8; i++)
+    drw_cur_free(drw, oldsizecursor[i]);
+  cursorsdirty = 0;
 }
 
 /* install the non-blocking self-pipe the SIGUSR1 handler writes to; poll()
@@ -8402,6 +8523,7 @@ static void reloadtheme(void) {
   hoverhide();
   freeschemes();
   loadxrdb();
+  reloadcursors();
   initschemes();
   drw_setscheme(drw, scheme[SchemeNorm]);
   if (tooldrw)

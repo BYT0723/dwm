@@ -55,7 +55,8 @@ Clr *drw_scm_create(Drw *drw, char *clrnames[], const unsigned int alphas[],
                     size_t clrcount);
 
 /* Cursor abstraction */
-Cur *drw_cur_create_named(Drw *drw, const char *names[], int shape);
+Cur *drw_cur_create_named(Drw *drw, const char *names[], int shape,
+                          const char *theme, int size);
 void drw_cur_free(Drw *drw, Cur *cursor);
 
 /* Drawing context manipulation */
