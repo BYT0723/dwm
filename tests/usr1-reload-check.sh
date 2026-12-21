@@ -41,21 +41,21 @@ chmod +x "$HOME/.dwm/autostart.sh"
 # R == B in both palettes so the probe is independent of X byte order.
 theme() {
   cat >"$1" <<EOF
-dwm.col_black: $2
-dwm.col_red: $2
-dwm.col_green: $2
-dwm.col_yellow: $2
-dwm.col_blue: $2
-dwm.col_magenta: $2
-dwm.col_cyan: $2
-dwm.col_white: $2
+palette.color0: $2
+palette.color1: $2
+palette.color2: $2
+palette.color3: $2
+palette.color4: $2
+palette.color5: $2
+palette.color6: $2
+palette.color7: $2
 EOF
 }
 OLD=#cc33cc
 NEW=#33cc33
 theme "$WORK/old.xrdb" "$OLD"
 theme "$WORK/new.xrdb" "$NEW"
-printf 'dwm.col_cyan: not-a-colour\n' >"$WORK/bad.xrdb"
+printf 'palette.color6: not-a-colour\n' >"$WORK/bad.xrdb"
 
 CURSOR_TEST=1
 CUR_OLD_THEME=Adwaita

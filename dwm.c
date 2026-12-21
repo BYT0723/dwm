@@ -5383,14 +5383,14 @@ void loadxrdb(void) {
   free(resm);
   if (xrdb == NULL)
     return;
-  xrdb_color(xrdb, "dwm.col_black", col_black);
-  xrdb_color(xrdb, "dwm.col_red", col_red);
-  xrdb_color(xrdb, "dwm.col_green", col_green);
-  xrdb_color(xrdb, "dwm.col_yellow", col_yellow);
-  xrdb_color(xrdb, "dwm.col_blue", col_blue);
-  xrdb_color(xrdb, "dwm.col_magenta", col_magenta);
-  xrdb_color(xrdb, "dwm.col_cyan", col_cyan);
-  xrdb_color(xrdb, "dwm.col_white", col_white);
+  xrdb_color(xrdb, "palette.color0", col_black);
+  xrdb_color(xrdb, "palette.color1", col_red);
+  xrdb_color(xrdb, "palette.color2", col_green);
+  xrdb_color(xrdb, "palette.color3", col_yellow);
+  xrdb_color(xrdb, "palette.color4", col_blue);
+  xrdb_color(xrdb, "palette.color5", col_magenta);
+  xrdb_color(xrdb, "palette.color6", col_cyan);
+  xrdb_color(xrdb, "palette.color7", col_white);
   XrmDestroyDatabase(xrdb);
 }
 
