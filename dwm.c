@@ -327,9 +327,6 @@ struct Monitor {
   Client *stack;
   Monitor *next;
   Window barwin;
-  int previewshow;    /* 1-based tag index being previewed, 0 = none */
-  Window tagwin;      /* scaled tag preview window, below the bar */
-  Pixmap *tagmap;     /* scaled snapshot per tag */
   const Layout *lt[2];
   Pertag *pertag;
 };
@@ -392,15 +389,6 @@ static void drawtabborder(int x, int w, Clr *s);
 static int drawstatusseg(Monitor *m, int x, const BarItem *items, size_t k,
                          size_t n, int first, int last);
 static int tagswidth(Monitor *m, int occ);
-static void tagsel(Monitor *m, int *sel, int *count);
-static int tagdotr(void);
-static int tagseldotr(void);
-static int tagdotswidth(void);
-static int tagleftw(void);
-static void tagbgdot_paint(int scm, int cx, int cy, int r);
-static void tagurgdot_paint(int fscm, int rscm, int cx, int cy, int r);
-static int drawtagscompact(Monitor *m, int x, int occ, int urg, int first,
-                           int last);
 static int tablayout(Monitor *m, int avail, TabCell *cells, int max, int *ncells);
 static int drawbarpill(Monitor *m, const BarItem *items, size_t nitems, size_t k,
                        int x, int occ, int urg);
@@ -435,7 +423,6 @@ static void focusmon(const Arg *arg, unsigned int event);
 static void focusstack(int inc, int vis);
 static void focusstackhid(const Arg *arg, unsigned int event);
 static void focusstackvis(const Arg *arg, unsigned int event);
-static void freehspic(Client *c);
 static void freestage(Client *c);
 static void freeicon(Client *c);
 static void freeschemes(void);
@@ -582,26 +569,18 @@ static void togglefloating(const Arg *arg, unsigned int event);
 static void togglefloatingclient(Client *c);
 static void focusmaster(const Arg *arg, unsigned int event);
 static void maximize(const Arg *arg, unsigned int event);
-static void hoverfire(void);
-static void hoverhide(void);
-static void hovershow(Client *c, int tx);
-static void showtagpreview(unsigned int i);
 static void switcher(const Arg *arg, unsigned int event);
-static void switcherclamp(int nvis);
+static void switcherclamp(int cols, int rows);
 static void switchercollect(void);
 static void switchercommit(Client *c);
 static void switcherdraw(void);
-static void switcherdrawstrip(void);
 static void switcherhide(void);
 static void switcherwin_prepare(unsigned int w, unsigned int h);
-static void takesnapshot(Client *c);
-static void takepreview(void);
 static int tagtextw(unsigned int i);
 typedef const char *(*template_resolve)(const char *f, size_t *plen, void *ctx);
 static void template_expand(const char *fmt, template_resolve resolve, void *ctx, char *buf, size_t len);
 static const char *tab_placeholder(const char *f, size_t *plen, void *ctx);
 static const char *tag_placeholder(const char *f, size_t *plen, void *ctx);
-static const char *tagcombo_placeholder(const char *f, size_t *plen, void *ctx);
 static void toggletabmode(const Arg *arg, unsigned int event);
 static void toggletag(const Arg *arg, unsigned int event);
 static void toggletitle(const Arg *arg, unsigned int event);
@@ -682,7 +661,6 @@ static StatusPill spills[MAX_STBLOCKS];
 static int nspills;
 static int spillidx; /* draw-time cursor into spills */
 static int stpills_w;                     /* total drawn width of the pills */
-static int hoverw;                        /* width of the hovered tab slot */
 static int statuscmdn;
 static char lastbutton[] = "-";
 static int screen;
@@ -745,17 +723,8 @@ static Display *dpy;
 static Drw *drw;
 static Fnt *fonts_set;
 static Fnt *fonts_stacked_set; /* small companion fontset for stacked rows, NULL on failure */
-static Window toolwin = None; /* hover tooltip window */
-static Drw *tooldrw = NULL;   /* drawing context for the tooltip */
-static Client *hoverc = NULL; /* client the tooltip is shown for */
-static int hoverarm = 0;      /* 1 = pointer resting on a tab, timer running */
-static int hoverx = 0;        /* tab left edge at arm time */
-static int hoveridx = -1;     /* tag index armed for preview, -1 = none */
-static uint64_t hoverstart = 0; /* monotonic ms when the timer was armed */
-static int prevpx = 0, prevpy = 0, prevw = 0, prevh = 0; /* preview area geometry */
 static uint64_t hovernow(void);
 static void hoverpreview(Drw *d, Client *c, int x, int y, int w, int h);
-static void hoverrefresh(void);
 static Monitor *mons, *selmon;
 static Window root, wmcheckwin;
 
@@ -782,6 +751,46 @@ static Colormap cmap;
 
 /* configuration, allows nested code to access above variables */
 #include "config.h"
+
+static int opaqueactive = 0;
+static Visual *opaquevisual;
+static int opaquedepth;
+static Colormap opaquecmap;
+static Drw *framedrw = NULL;
+static Clr **opaquescheme = NULL;
+static Clr **winscheme = NULL;
+
+/* compact tag pill internals (compiled only when TAG_PILL_COMPACT is set) */
+#if TAG_PILL_COMPACT
+static void tagsel(Monitor *m, int *sel, int *count);
+static int tagdotr(void);
+static int tagseldotr(void);
+static int tagdotswidth(void);
+static int tagleftw(void);
+static void tagbgdot_paint(int scm, int cx, int cy, int r);
+static void tagurgdot_paint(int fscm, int rscm, int cx, int cy, int r);
+static int drawtagscompact(Monitor *m, int x, int occ, int urg, int first,
+                           int last);
+static const char *tagcombo_placeholder(const char *f, size_t *plen, void *ctx);
+#endif
+
+/* hover preview internals (compiled only when HOVER_PREVIEWS is set) */
+#if HOVER_PREVIEWS
+static int hoverw;                        /* width of the hovered tab slot */
+static Window toolwin = None; /* hover tooltip window */
+static Drw *tooldrw = NULL;   /* drawing context for the tooltip */
+static Client *hoverc = NULL; /* client the tooltip is shown for */
+static int hoverarm = 0;      /* 1 = pointer resting on a tab, timer running */
+static int hoverx = 0;        /* tab left edge at arm time */
+static uint64_t hoverstart = 0; /* monotonic ms when the timer was armed */
+static int prevpx = 0, prevpy = 0, prevw = 0, prevh = 0; /* preview area geometry */
+static void freehspic(Client *c);
+static void hoverfire(void);
+static void hoverhide(void);
+static void hovershow(Client *c, int tx);
+static void hoverrefresh(void);
+static void takesnapshot(Client *c);
+#endif
 
 struct Pertag {
   unsigned int curtag, prevtag;          /* current and previous tag */
@@ -998,7 +1007,9 @@ void attachstack(Client *c) {
 /* shared prologue when a client or its frame is clicked */
 static void
 focusclicked(Client *c) {
+#if HOVER_PREVIEWS
   hoverhide();
+#endif
   focus(c);
   restack_(selmon, 0); /* focus() already repainted */
   XAllowEvents(dpy, ReplayPointer, CurrentTime);
@@ -1048,7 +1059,9 @@ void buttonpress(XEvent *e) {
   }
 
   if (ev->window == selmon->barwin) {
+#if HOVER_PREVIEWS
     hoverhide();
+#endif
     if ((s = barslotat(selmon, ev->x))) {
       click = s->click;
       arg = s->arg;
@@ -1084,7 +1097,9 @@ void buttonpress(XEvent *e) {
              ev->window == systray->btn) {
     click = ClkSystray;
   } else if (ev->window == root) {
+#if HOVER_PREVIEWS
     hoverhide();
+#endif
   }
   /* a bar click other than the chevron also dismisses the flyout */
   if (tray_show && systray && systray->paneopen && click != ClkSystray)
@@ -1134,6 +1149,13 @@ static void freeschemes(void) {
     XftColorFree(dpy, visual, cmap, &scheme[i][ColBorder]);
     free(scheme[i]);
   }
+  if (opaquescheme) {
+    for (i = 0; i < LENGTH(colors) + 1; i++)
+      free(opaquescheme[i]);
+    free(opaquescheme);
+    opaquescheme = NULL;
+  }
+  winscheme = NULL;
   free(scheme);
   scheme = NULL;
 }
@@ -1176,6 +1198,7 @@ void cleanup(void) {
     drw_cur_free(drw, sizecursor[i]);
   free(cursortheme);
   freeschemes();
+#if HOVER_PREVIEWS
   if (toolwin != None) {
     /* tooldrw shares fonts_set with drw (hovershow swaps it in and back);
        don't let drw_free release it twice. Its scheme pointer aliased one of
@@ -1184,7 +1207,13 @@ void cleanup(void) {
     drw_free(tooldrw);
     XDestroyWindow(dpy, toolwin);
   }
+#endif
   XDestroyWindow(dpy, wmcheckwin);
+  if (framedrw) {
+    framedrw->fonts = NULL;
+    drw_free(framedrw);
+    framedrw = NULL;
+  }
   drw_free(drw);
   drw_fontset_free(fonts_stacked_set);
   XSync(dpy, False);
@@ -1195,7 +1224,6 @@ void cleanup(void) {
 void cleanupmon(Monitor *mon) {
   Monitor *m;
   Client *ci;
-  size_t i;
 
   if (mon == mons)
     mons = mons->next;
@@ -1204,14 +1232,6 @@ void cleanupmon(Monitor *mon) {
     if (!m)
       return;
     m->next = mon->next;
-  }
-  for (i = 0; i < LENGTH(tags); i++)
-    if (mon->tagmap[i])
-      XFreePixmap(dpy, mon->tagmap[i]);
-  free(mon->tagmap);
-  if (mon->tagwin != None) {
-    XUnmapWindow(dpy, mon->tagwin);
-    XDestroyWindow(dpy, mon->tagwin);
   }
   /* flat mode: this barwin is the tray selection owner and the parent of
      every icon, and an explicit destroy takes those child windows down with
@@ -1464,7 +1484,6 @@ Monitor *createmon(void) {
   m->lt[0] = &layouts[0];
   m->lt[1] = &layouts[1 % LENGTH(layouts)];
   strncpy(m->ltsymbol, layouts[0].symbol, sizeof m->ltsymbol);
-  m->tagmap = ecalloc(LENGTH(tags), sizeof(Pixmap));
   m->pertag = ecalloc(1, sizeof(Pertag));
   m->pertag->curtag = m->pertag->prevtag = 1;
 
@@ -1491,8 +1510,10 @@ void destroynotify(XEvent *e) {
   if (frameclient(ev->window))
     return; /* our own frame teardown, ignore */
   if ((c = wintoclient(ev->window))) {
+#if HOVER_PREVIEWS
     if (c == hoverc)
       hoverhide();
+#endif
     unmanage(c, 1);
   } else if (tray_show && (c = wintosystrayicon(ev->window))) {
     removesystrayicon(c);
@@ -1647,19 +1668,30 @@ static int hasdrawnafter(Monitor *m, const BarItem *items, size_t k, size_t run,
   return 0;
 }
 
+#if !TAG_PILL_COMPACT
+/* 1 if tag i draws: all tags, or occupied/selected when vacant tags hide */
+static int tagvisible(Monitor *m, int occ, int i) {
+  return !policy_hide_vacant_tags || occ & 1 << i ||
+         m->tagset[m->seltags] & 1 << i;
+}
+#endif
+
 /* width of the visible tags */
 static int tagswidth(Monitor *m, int occ) {
+#if TAG_PILL_COMPACT
+  (void)m;
+  (void)occ;
+  /* the left cell always reserves the widest tag text, so switching tags
+     never moves the pill (nor anything after it) */
+  return tagleftw() + tagdotswidth();
+#else
   int i, w = 0;
 
-  if (tag_pill_mode == TagPillCompact) {
-    /* the left cell always reserves the widest tag text, so switching tags
-       never moves the pill (nor anything after it) */
-    return tagleftw() + tagdotswidth();
-  }
   for (i = 0; i < LENGTH(tags); i++)
-    if (!policy_hide_vacant_tags || occ & 1 << i || m->tagset[m->seltags] & 1 << i)
+    if (tagvisible(m, occ, i))
       w += tagtextw(i);
   return w;
+#endif
 }
 
 /* Paint the pill's left cap at x. pillr <= lpad by construction (setup
@@ -1674,6 +1706,7 @@ static void drawleftcap(int x) {
     drw_rect(drw, x + pillr, 0, (unsigned int)(lpad - pillr), bh, 1, 1);
 }
 
+#if TAG_PILL_COMPACT
 /* selected-tag state for the Compact tags pill: sel is the lowest selected
    tag, count how many are selected (multi view shows the combo label) */
 static void tagsel(Monitor *m, int *sel, int *count) {
@@ -1728,6 +1761,7 @@ static int tagleftw(void) {
     w = MAX(w, tagtextw((unsigned int)i));
   return w;
 }
+#endif
 
 /* a filled dot in the given fill colour; both tag and tab dots share it,
    drw_rounded paints in ColBg so a scratch scheme carries the fill */
@@ -1742,6 +1776,7 @@ static void dotfill_paint(int scm, Clr fill, int cx, int cy, int r) {
   drw_setscheme(drw, scheme[scm]);
 }
 
+#if TAG_PILL_COMPACT
 /* a filled dot in the scheme's background colour, e.g. SEL blue on a NORM
    dot-zone background; the bg-fill counterpart of tabseldot_paint */
 static void tagbgdot_paint(int scm, int cx, int cy, int r) {
@@ -1834,19 +1869,20 @@ static int drawtagscompact(Monitor *m, int x, int occ, int urg, int first, int l
   drw_setscheme(drw, scheme[SchemeTagNorm]);
   return dx + zw;
 }
+#endif
 
 /* the visible tags from x on. first draws the pill's left cap and keeps the
    first run clear of it; last shortens the final run so the right cap fits
    inside its padding, the way drawlayout() does. Returns the new x. */
 static int drawtags(Monitor *m, int x, int occ, int urg, int first, int last) {
+#if TAG_PILL_COMPACT
+  return drawtagscompact(m, x, occ, urg, first, last);
+#else
   int gx = x, i, w, lastvis = -1;
-
-  if (tag_pill_mode == TagPillCompact)
-    return drawtagscompact(m, x, occ, urg, first, last);
 
   if (last)
     for (i = 0; i < LENGTH(tags); i++)
-      if (!policy_hide_vacant_tags || occ & 1 << i || m->tagset[m->seltags] & 1 << i)
+      if (tagvisible(m, occ, i))
         lastvis = i;
 
   for (i = 0; i < LENGTH(tags); i++) {
@@ -1854,10 +1890,10 @@ static int drawtags(Monitor *m, int x, int occ, int urg, int first, int last) {
     int cap, skip, tx, tw;
 
     /* Do not draw vacant tags when policy_hide_vacant_tags is set */
-    if (policy_hide_vacant_tags && !(occ & 1 << i || m->tagset[m->seltags] & 1 << i))
+    if (!tagvisible(m, occ, i))
       continue;
     template_expand(tag_text, tag_placeholder, &i, text, sizeof(text));
-    tw = TEXTW(text);
+    tw = tagtextw((unsigned int)i);
     w = tw - (i == lastvis ? pillr : 0);
     drw_setscheme(drw, scheme[m->tagset[m->seltags] & 1 << i ? SchemeTagSel : SchemeTagNorm]);
     cap = first && x == gx && pillr > 0;
@@ -1869,6 +1905,7 @@ static int drawtags(Monitor *m, int x, int occ, int urg, int first, int last) {
     addslot(m, tx, tw, ClkTagBar, (Arg){.ui = 1 << i});
   }
   return x;
+#endif
 }
 
 /* the layout symbol from x on; first draws the left cap, last leaves room for
@@ -2236,8 +2273,8 @@ void createframe(Client *c) {
   XSetWindowAttributes wa = {
     .override_redirect = False,
     .background_pixel = 0,
-    .border_pixel = scheme[SchemeNorm][ColBorder].pixel,
-    .colormap = cmap,
+    .border_pixel = winscheme[SchemeNorm][ColBorder].pixel,
+    .colormap = opaquecmap,
     .event_mask = ButtonPressMask | ExposureMask | EnterWindowMask |
                   LeaveWindowMask | SubstructureRedirectMask |
                   SubstructureNotifyMask,
@@ -2246,7 +2283,7 @@ void createframe(Client *c) {
   XWindowChanges wc;
 
   c->frame = XCreateWindow(dpy, root, c->x, c->y, c->w, c->h, c->bw,
-    depth, InputOutput, visual,
+    opaquedepth, InputOutput, opaquevisual,
     CWBackPixel | CWBorderPixel | CWColormap | CWEventMask, &wa);
   XDefineCursor(dpy, c->frame, cursor[CurNormal]->cursor);
   XSetClassHint(dpy, c->frame, &ch);
@@ -2305,38 +2342,46 @@ void drawtitle(Client *c) {
   int iiw, iih;
   Picture ipic;
   char text[256];
+  Drw *td = drw;
 
   if (!c || c->frame == None || titleh(c) <= 0)
     return;
   if (!ISVISIBLE(c) || HIDDEN(c))
     return;
+  if (opaqueactive) {
+    if (!framedrw) {
+      framedrw = drw_create(dpy, screen, root, sw, (unsigned int)MAX(th, 1),
+                            opaquevisual, opaquedepth, opaquecmap);
+      drw_setfontset(framedrw, fonts_set);
+    }
+    td = framedrw;
+  }
   scm = (c == c->mon->sel) ? SchemeSel : SchemeNorm;
   updateicon(c);
-  drw_setscheme(drw, scheme[scm]);
+  drw_setscheme(td, winscheme[scm]);
   btnw = (c->w >= (int)(NTITLEBTNS * th + lrpad)) ? NTITLEBTNS * th : 0;
   titlew = c->w - btnw;
   template_expand(title_text, tab_placeholder, c, text, sizeof(text));
-  txtw = TEXTW(text) - lrpad;
+  txtw = drw_fontset_getwidth(td, text);
   ipic = titleicon_get(c, &iiw, &iih);
   hasicon = title_show_icon && ipic != None && titlew >= iiw + ICONSPACING + (int)lrpad;
   iconw = hasicon ? iiw + ICONSPACING : 0;
-  /* the icon stays at the left; alignment positions the text only */
-  if (title_align == 2) /* right: text ends at the button area */
+  if (title_align == 2)
     tx = MAX((int)lpad + iconw, titlew - txtw);
-  else if (title_align == 1) /* center: true center of the full titlebar width */
+  else if (title_align == 1)
     tx = MAX((int)lpad + iconw, (c->w - txtw) / 2);
-  else /* left (0 and anything unexpected) */
+  else
     tx = lpad + iconw;
 
-  drw_text(drw, 0, 0, titlew, th, tx, text, 0, 0);
+  drw_text(td, 0, 0, titlew, th, tx, text, 0, 0);
   if (hasicon)
-    drw_pic(drw, (int)lpad, (th - iih) / 2, (unsigned int)iiw, (unsigned int)iih, ipic);
+    drw_pic(td, (int)lpad, (th - iih) / 2, (unsigned int)iiw, (unsigned int)iih, ipic);
   for (i = 0; i < (int)NTITLEBTNS && btnw; i++) {
     bx = titlew + i * th;
-    lp = MAX((th - (int)drw_fontset_getwidth(drw, title_btns[i])) / 2, 0);
-    drw_text(drw, bx, 0, th, th, lp, title_btns[i], 0, 0);
+    lp = MAX((th - (int)drw_fontset_getwidth(td, title_btns[i])) / 2, 0);
+    drw_text(td, bx, 0, th, th, lp, title_btns[i], 0, 0);
   }
-  drw_map(drw, c->frame, 0, 0, c->w, th);
+  drw_map(td, c->frame, 0, 0, c->w, th);
 }
 
 void drawtitles(void) {
@@ -2746,6 +2791,7 @@ static const char *tag_placeholder(const char *f, size_t *plen, void *ctx) {
   return NULL;
 }
 
+#if TAG_PILL_COMPACT
 /* resolve {count} against a selected-tag count, for the combo label */
 static const char *tagcombo_placeholder(const char *f, size_t *plen, void *ctx) {
   unsigned int n = *(unsigned int *)ctx;
@@ -2758,6 +2804,7 @@ static const char *tagcombo_placeholder(const char *f, size_t *plen, void *ctx) 
   }
   return NULL;
 }
+#endif
 
 /* rendered width of tag i, shared by drawtags and tagswidth */
 static int tagtextw(unsigned int i) {
@@ -3250,26 +3297,14 @@ static void tabdraw(Monitor *m, int x0, const TabCell *cells, int ncells) {
   }
 }
 
-/* re-arm or dismiss the hover state from the pointer position: a tag with a
-   preview, or a client tab; called from enter- and motion-notify */
+#if HOVER_PREVIEWS
+/* re-arm or dismiss the hover state from the pointer position: a client
+   tab; called from enter- and motion-notify */
 static void hoverupdate(Monitor *m, int x) {
   const BarSlot *s;
   Client *tc;
-  int ti;
 
-  if (!hover_previews)
-    return;
   s = barslotat(m, x);
-  if (s && s->click == ClkTagBar && (ti = tagindex(s->arg.ui)) >= 0 &&
-      m->tagmap[ti] && !(m->tagset[m->seltags] & 1 << ti)) {
-    if (m->previewshow != ti + 1) {
-      hoverhide();
-      hoverarm = 1;
-      hoveridx = ti;
-      hoverstart = hovernow();
-    }
-    return;
-  }
   if (s && s->click == ClkWinTitle && (tc = (Client *)s->arg.v)) {
     if (tc != hoverc) {
       hoverhide();
@@ -3283,6 +3318,7 @@ static void hoverupdate(Monitor *m, int x) {
     hoverhide();
   }
 }
+#endif
 
 static uint64_t hovernow(void) {
   struct timespec ts;
@@ -3291,14 +3327,12 @@ static uint64_t hovernow(void) {
   return (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
 }
 
+#if HOVER_PREVIEWS
 static void hoverfire(void) {
   if (!hoverarm)
     return;
   hoverarm = 0;
-  if (hoveridx >= 0) {
-    selmon->previewshow = hoveridx + 1;
-    showtagpreview(hoveridx);
-  } else if (hoverc)
+  if (hoverc)
     hovershow(hoverc, hoverx);
 }
 
@@ -3307,14 +3341,10 @@ static void hoverhide(void) {
     freestage(hoverc); /* drop the 1:1 staging copy this tooltip needed */
   hoverarm = 0;
   hoverc = NULL;
-  hoveridx = -1;
   if (toolwin != None)
     XUnmapWindow(dpy, toolwin);
-  if (selmon && selmon->tagwin != None && selmon->previewshow) {
-    selmon->previewshow = 0;
-    XUnmapWindow(dpy, selmon->tagwin);
-  }
 }
+#endif
 
 /* largest byte index <= n that ends a complete UTF-8 character */
 static int utf8boundary(const char *s, int n) {
@@ -3369,11 +3399,14 @@ static void hoverellipsize(const char *src, char *buf, size_t bufsz, int maxw) {
   buf[bufsz - 1] = '\0';
 }
 
+#if HOVER_PREVIEWS
 /* scale factor fitting a sw x sh region into the preview area: at most
-   hover_preview_h tall, at most the monitor width minus hover_pad wide */
+   hover_preview_w wide, at most 1:1, and never beyond the monitor width or
+   height minus hover_pad */
 static double previewscale(Monitor *m, int sw, int sh) {
-  double scale = MIN((double)hover_preview_h / MAX(sh, 1), 1.0);
-  return MIN(scale, (double)(m->mw - (int)hover_pad * 2) / MAX(sw, 1));
+  double scale = MIN((double)hover_preview_w / MAX(sw, 1), 1.0);
+  scale = MIN(scale, (double)(m->mw - (int)hover_pad * 2) / MAX(sw, 1));
+  return MIN(scale, (double)(m->mh - (int)hover_pad * 2) / MAX(sh, 1));
 }
 
 /* preview area size for a sw x sh source, using the live-tooltip scale */
@@ -3383,6 +3416,7 @@ static void previewsize(Monitor *m, int sw, int sh, int *pw, int *ph) {
   *pw = MAX(1, (int)(sw * scale));
   *ph = MAX(1, (int)(sh * scale));
 }
+#endif
 
 /* content size actually sampled by hoverpreview/takesnapshot: c->w/h describe
    the frame, the client window lives below the titlebar at c->w x c->h-th */
@@ -3391,6 +3425,7 @@ static void clientcontentsize(Client *c, int *cw, int *ch) {
   *ch = MAX(1, c->h - titleh(c));
 }
 
+#if HOVER_PREVIEWS
 /* show the hover tooltip for client c, centered above/below the tab at tx */
 static void hovershow(Client *c, int tx) {
   int iw, lh, y, gx, gy, pw, ph;
@@ -3401,18 +3436,18 @@ static void hovershow(Client *c, int tx) {
   XSetWindowAttributes wa = {.override_redirect = True,
                              .background_pixel = 0,
                              .border_pixel = 0,
-                             .colormap = cmap,
+                             .colormap = opaquecmap,
                              .event_mask = NoEventMask};
 
-  if (!m->showbar || !hover_previews)
+  if (!m->showbar)
     return;
   lh = drw->fonts->h;
   title = c->name;
 
   /* preview area: the same scale for visible and hidden clients, so the
      tooltip is the same size either way; a hidden client shows the snapshot
-     cached at hide time. Scale by height, then by width so the preview never
-     exceeds the monitor; wide-but-short windows would otherwise overflow.
+     cached at hide time. Scale by width so the preview stays at most
+     hover_preview_w wide and never exceeds the monitor.
      Size from the sampled client contents, not the frame: hoverpreview
      samples c->win (below the titlebar), so sizing from c->w/h would
      stretch the image whenever a titlebar is shown (e.g. Firefox with
@@ -3436,20 +3471,20 @@ static void hovershow(Client *c, int tx) {
   gy = MAX(0, MIN(gy, sh - (int)th));
 
   if (!toolwin) {
-    toolwin = XCreateWindow(dpy, root, gx, gy, tw, th, 0, depth, InputOutput,
-                            visual, CWOverrideRedirect | CWBackPixel |
+    toolwin = XCreateWindow(dpy, root, gx, gy, tw, th, 0, opaquedepth, InputOutput,
+                            opaquevisual, CWOverrideRedirect | CWBackPixel |
                                 CWBorderPixel | CWColormap | CWEventMask,
                             &wa);
     XStoreName(dpy, toolwin, "dwm-tooltip");
     XChangeProperty(dpy, toolwin, netatom[NetWMWindowType], XA_ATOM, 32,
                     PropModeReplace,
                     (unsigned char *)&netatom[NetWMWindowTypeTooltip], 1);
-    tooldrw = drw_create(dpy, screen, toolwin, tw, th, visual, depth, cmap);
+    tooldrw = drw_create(dpy, screen, toolwin, tw, th, opaquevisual, opaquedepth, opaquecmap);
   }
 
   drw_resize(tooldrw, tw, th);
   XMoveResizeWindow(dpy, toolwin, gx, gy, tw, th);
-  drw_setscheme(tooldrw, scheme[SchemeTooltip]);
+  drw_setscheme(tooldrw, winscheme[SchemeTooltip]);
   drw_rect(tooldrw, 0, 0, tw, th, 1, 1); /* solid background */
 
   iw = tw - hover_pad * 2;
@@ -3466,11 +3501,12 @@ static void hovershow(Client *c, int tx) {
 
   /* map before copying: draws on an unmapped window are discarded on the
      first map, which would show an empty tooltip; the server processes
-     map + copy in order, so no flash (same as showtagpreview) */
+     map + copy in order, so no flash */
   XMapRaised(dpy, toolwin);
   drw_map(tooldrw, toolwin, 0, 0, tw, th);
   XFlush(dpy);
 }
+#endif
 
 /* build the XRender scale transform; destination coords map to source
    coords (verified empirically: dst pixel p samples src pixel T(p)), so
@@ -3487,6 +3523,7 @@ static void scaletransform(XTransform *tr, int sw, int dw, int sh, int dh) {
   tr->matrix[2][2] = 1 << 16;
 }
 
+#if HOVER_PREVIEWS
 /* set while a snapshot capture runs; the handler only records, XSync
    collects */
 static int snapfail;
@@ -3496,6 +3533,7 @@ static int snaperror(Display *d, XErrorEvent *e) {
   snapfail = 1;
   return 0;
 }
+#endif
 
 /* free the 1:1 staging copy stageclient keeps for c */
 static void freestage(Client *c) {
@@ -3560,6 +3598,7 @@ static Picture stageclient(Client *c, int *sw, int *sh) {
   return c->stagepic;
 }
 
+#if HOVER_PREVIEWS
 /* capture c's visible contents into the hidden-snapshot cache, scaled to
    the live-tooltip size so it exactly fills its box; the frame is still
    mapped at this point (hidewin calls this before unmapping). A failed
@@ -3573,13 +3612,6 @@ static void takesnapshot(Client *c) {
   XTransform tr;
 
   if (!c || !c->mon)
-    return;
-  /* the hidden-client tooltip is the only consumer, and hovershow() bails
-     without hover_previews; keep the staging copy, the scaled pixmap and its
-     XSync off the hide path when previews are disabled (the default). This
-     runs per client on every desktop-mode entry, so the cost scales with the
-     number and area of hidden windows. */
-  if (!hover_previews)
     return;
   /* only a currently viewable frame holds readable contents */
   if (!XGetWindowAttributes(dpy, c->frame, &fwa) ||
@@ -3629,6 +3661,7 @@ static void takesnapshot(Client *c) {
      pixmap per hidden window around */
   freestage(c);
 }
+#endif
 
 /* composite a live scaled snapshot of c into the preview area (x, y, w, h)
    on d; hidden clients show the snapshot cached at hide time, then fall back
@@ -3638,13 +3671,37 @@ static void hoverpreview(Drw *d, Client *c, int x, int y, int w, int h) {
     return;
 
   if (HIDDEN(c)) {
-    if (c->hspic && c->hspw && c->hsph && (unsigned int)w >= c->hspw &&
-        (unsigned int)h >= c->hsph) {
-      /* last visible frame, cached at hide time, centered */
-      drw_pic(d, x + (w - (int)c->hspw) / 2, y + (h - (int)c->hsph) / 2,
-              c->hspw, c->hsph, c->hspic);
+#if HOVER_PREVIEWS
+    if (c->hspic && c->hspw && c->hsph) {
+      if ((unsigned int)w >= c->hspw && (unsigned int)h >= c->hsph) {
+        /* last visible frame, cached at hide time, centered */
+        drw_pic(d, x + (w - (int)c->hspw) / 2, y + (h - (int)c->hsph) / 2,
+                c->hspw, c->hsph, c->hspic);
+        return;
+      }
+      /* cached at tooltip size; scale it down into a smaller box (e.g. a
+         switcher thumbnail), then restore the picture's identity state so a
+         later tooltip draw of the same cached frame is not stretched */
+      int sw = (int)c->hspw, sh = (int)c->hsph;
+      double scale = MIN((double)w / sw, (double)h / sh);
+      int tw = MAX(1, (int)(sw * scale));
+      int th = MAX(1, (int)(sh * scale));
+      XTransform tr, id;
+
+      XSetErrorHandler(xerrordummy);
+      XRenderSetPictureFilter(dpy, c->hspic, FilterGood, NULL, 0);
+      scaletransform(&tr, sw, tw, sh, th);
+      XRenderSetPictureTransform(dpy, c->hspic, &tr);
+      XRenderComposite(dpy, PictOpOver, c->hspic, None, d->picture, 0, 0, sw,
+                       sh, x + (w - tw) / 2, y + (h - th) / 2, tw, th);
+      scaletransform(&id, 1, 1, 1, 1);
+      XRenderSetPictureTransform(dpy, c->hspic, &id);
+      XRenderSetPictureFilter(dpy, c->hspic, FilterNearest, NULL, 0);
+      XSync(dpy, False);
+      XSetErrorHandler(xerror);
       return;
     }
+#endif
     if (c->icon && w >= c->icw + 8 && h >= c->ich + 8) {
       drw_pic(d, x + (w - c->icw) / 2, y + (h - c->ich) / 2, c->icw,
               c->ich, c->icon);
@@ -3693,12 +3750,13 @@ static void hoverpreview(Drw *d, Client *c, int x, int y, int w, int h) {
   XSetErrorHandler(xerror);
   /* highlight border in colors[x][2]; drw_rect has no border channel
      (filled=0 draws with the fg color), so draw it directly */
-  XSetForeground(dpy, d->gc, scheme[SchemeSel][ColBorder].pixel);
+  XSetForeground(dpy, d->gc, winscheme[SchemeSel][ColBorder].pixel);
   for (i = 0; i < (int)hover_preview_borderpx && w - i * 2 > 0 && h - i * 2 > 0; i++)
     XDrawRectangle(dpy, d->drawable, d->gc, x + i, y + i,
                    w - 1 - i * 2, h - 1 - i * 2);
 }
 
+#if HOVER_PREVIEWS
 /* refresh the live preview while the tooltip is shown */
 static void hoverrefresh(void) {
   Client *c = hoverc;
@@ -3709,154 +3767,7 @@ static void hoverrefresh(void) {
   drw_map(tooldrw, toolwin, 0, 0, tooldrw->w, tooldrw->h);
 }
 
-/* show the scaled snapshot of tag i in the tagwin below the bar, laid
-   out like the hover tooltip: snapshot inset by previewborder, padding
-   hover_pad, highlight border on the padding edge */
-void showtagpreview(unsigned int i) {
-  unsigned int tw, th, bw, dep, ww, wh;
-  Window r;
-  int x, y, n, iw2, ih2;
-  XWindowAttributes wa;
-
-  if (!hover_previews || selmon->tagwin == None)
-    return;
-  if (!selmon->previewshow || !selmon->tagmap[i]) {
-    XUnmapWindow(dpy, selmon->tagwin);
-    return;
-  }
-  if (!XGetGeometry(dpy, selmon->tagmap[i], &r, &x, &y, &tw, &th, &bw, &dep))
-    return;
-  ww = tw + (unsigned int)hover_pad * 2;
-  wh = th + (unsigned int)hover_pad * 2;
-  /* plain background so a resize fills exposed pixels with the tooltip
-     color, never a snapshot tile */
-  XSetWindowBackground(dpy, selmon->tagwin,
-                       scheme[SchemeTooltip][ColBg].pixel);
-  if (XGetWindowAttributes(dpy, selmon->tagwin, &wa) &&
-      ((unsigned)wa.width != ww || (unsigned)wa.height != wh))
-    XMoveResizeWindow(dpy, selmon->tagwin, selmon->wx + sp,
-                      selmon->by + vp + bh, ww, wh);
-  /* map before drawing: draws on an unmapped window are discarded on
-     the first map, which would show an empty preview; the server
-     processes map + copy in order, so no flash */
-  XMapRaised(dpy, selmon->tagwin);
-  /* inset the snapshot by previewborder, like hoverpreview, so the
-     highlight border below wraps it on all four sides */
-  iw2 = MAX(1, (int)tw - (int)hover_preview_borderpx * 2);
-  ih2 = MAX(1, (int)th - (int)hover_preview_borderpx * 2);
-  XCopyArea(dpy, selmon->tagmap[i], selmon->tagwin, drw->gc, 0, 0, iw2, ih2,
-            (int)hover_pad + (int)hover_preview_borderpx,
-            (int)hover_pad + (int)hover_preview_borderpx);
-  /* XDrawRectangle's w/h span to x+w inclusive; use the snapshot area
-     (tw x th) so the border exactly wraps the inset image */
-  XSetForeground(dpy, drw->gc, scheme[SchemeSel][ColBorder].pixel);
-  for (n = 0; n < (int)hover_preview_borderpx && tw - n * 2 > 0 && th - n * 2 > 0; n++)
-    XDrawRectangle(dpy, selmon->tagwin, drw->gc, hover_pad + n, hover_pad + n,
-                   tw - 1 - n * 2, th - 1 - n * 2);
-  XSync(dpy, False);
-}
-
-/* render the captured screen region (already uploaded as the transformed
-   source picture src, sized sw x sh) into m->tagmap[i] (a dw x dh pixmap) */
-static void previewtagshot(Monitor *m, unsigned int i, Picture src, int sw,
-                           int sh, int dw, int dh) {
-  Picture dst;
-
-  if (m->tagmap[i]) { /* tagmap exists, clean it */
-    XFreePixmap(dpy, m->tagmap[i]);
-    m->tagmap[i] = 0;
-  }
-  m->tagmap[i] = XCreatePixmap(dpy, m->tagwin, dw, dh, depth);
-  if (!m->tagmap[i])
-    return;
-  dst = XRenderCreatePicture(dpy, m->tagmap[i],
-                             XRenderFindVisualFormat(dpy, visual), 0, NULL);
-  if (!dst) {
-    XFreePixmap(dpy, m->tagmap[i]);
-    m->tagmap[i] = 0;
-    return;
-  }
-  /* the source rect is the full captured image; the transform maps it
-     onto the scaled destination. PictOpSrc copies the pixels verbatim
-     so alpha bytes from the framebuffer can't punch holes */
-  XRenderComposite(dpy, PictOpSrc, src, None, dst, 0, 0, sw, sh, 0, 0, dw, dh);
-  XRenderFreePicture(dpy, dst);
-}
-
-/* capture scaled snapshots of the current view for all occupied tags,
-   so hovering a tag later re-views its last layout */
-void takepreview(void) {
-  Client *c;
-  unsigned int occ = 0, view, i;
-  int dw, dh;
-  XImage *img;
-  Pixmap full;
-  GC gc;
-  XRenderPictFormat *fmt;
-  Picture src = None;
-  XTransform tr;
-
-  /* hover_previews off (default): never read the monitor back for a snapshot */
-  if (!hover_previews)
-    return;
-
-  hoverhide(); /* keep the tooltip and tag preview out of the shot */
-
-  for (c = selmon->clients; c; c = c->next)
-    occ |= c->tags;
-  /* only tags that are occupied and part of the current view are captured;
-     with none there is nothing to snapshot, so skip the whole-monitor
-     readback (switching to an empty tag is common and used to pay for it) */
-  view = occ & selmon->tagset[selmon->seltags];
-  if (!view)
-    return;
-
-  XSync(dpy, False);
-  /* snapshot the whole monitor including the bar once; every captured tag
-     scales the same source image */
-  img = XGetImage(dpy, root, selmon->mx, selmon->my, selmon->mw, selmon->mh,
-                  AllPlanes, ZPixmap);
-  if (!img) {
-    fprintf(stderr, "dwm: XGetImage failed for tag preview\n");
-    return;
-  }
-  previewsize(selmon, selmon->mw, selmon->mh, &dw, &dh);
-
-  /* upload the capture once and reuse the source picture for every tag:
-     XPutImage is a full-image transfer, so per-tag uploads multiply it */
-  full = XCreatePixmap(dpy, selmon->tagwin, img->width, img->height, img->depth);
-  if (!full) {
-    XDestroyImage(img);
-    return;
-  }
-  /* drw->gc belongs to the alpha-depth drawable; PutImage needs a GC
-     matching the source pixmap depth (root may be 24-bit while the
-     bar visual is 32-bit), so use a scratch GC */
-  gc = XCreateGC(dpy, full, 0, NULL);
-  XPutImage(dpy, full, gc, img, 0, 0, 0, 0, img->width, img->height);
-  XFreeGC(dpy, gc);
-  /* the source pixmap depth follows the root framebuffer (which may
-     differ from the alpha visual depth), so match the format to it */
-  fmt = XRenderFindStandardFormat(
-      dpy, img->depth == 32 ? PictStandardARGB32 : PictStandardRGB24);
-  if (fmt)
-    src = XRenderCreatePicture(dpy, full, fmt, 0, NULL);
-  if (src) {
-    XRenderSetPictureFilter(dpy, src, FilterGood, NULL, 0);
-    scaletransform(&tr, img->width, dw, img->height, dh);
-    XRenderSetPictureTransform(dpy, src, &tr);
-    for (i = 0; i < LENGTH(tags); i++) {
-      if (!(view & 1 << i))
-        continue;
-      previewtagshot(selmon, i, src, img->width, img->height, dw, dh);
-    }
-  } else
-    fprintf(stderr, "dwm: XRender failed for tag preview\n");
-  if (src)
-    XRenderFreePicture(dpy, src);
-  XFreePixmap(dpy, full);
-  XDestroyImage(img);
-}
+#endif
 
 void enternotify(XEvent *e) {
   Client *c;
@@ -3876,15 +3787,21 @@ void enternotify(XEvent *e) {
     selmon = m;
     focus(c);
   }
+#if HOVER_PREVIEWS
   if (ev->window == selmon->barwin)
     hoverupdate(selmon, ev->x);
+#endif
 }
 
 void leavenotify(XEvent *e) {
+#if HOVER_PREVIEWS
   XCrossingEvent *ev = &e->xcrossing;
 
   if (ev->window == selmon->barwin)
     hoverhide();
+#else
+  (void)e;
+#endif
 }
 
 void expose(XEvent *e) {
@@ -3941,7 +3858,7 @@ static void focus_(Client *c, int quiet) {
     grabbuttons(c, 1);
     systraygrabdismiss(c);
     if (c->frame != None)
-      XSetWindowBorder(dpy, c->frame, scheme[SchemeSel][ColBorder].pixel);
+      XSetWindowBorder(dpy, c->frame, winscheme[SchemeSel][ColBorder].pixel);
     setfocus(c);
   } else {
     XSetInputFocus(dpy, root, RevertToPointerRoot, CurrentTime);
@@ -3980,7 +3897,9 @@ void focus(Client *c) {
 void focusin(XEvent *e) {
   XFocusChangeEvent *ev = &e->xfocus;
 
+#if HOVER_PREVIEWS
   hoverhide(); /* focus left the bar: dismiss any open tooltip */
+#endif
   if (selmon->sel && ev->window != selmon->sel->win)
     setfocus(selmon->sel);
 }
@@ -4793,7 +4712,9 @@ void hidewin(Client *c) {
   if (!c || HIDDEN(c))
     return;
 
+#if HOVER_PREVIEWS
   takesnapshot(c);
+#endif
   /* hiding unmaps the frame only; the client stays mapped inside it.
      Frame unmaps are ignored by unmapnotify, so no event juggling needed. */
   XUnmapWindow(dpy, c->frame);
@@ -4980,14 +4901,14 @@ static void switcherwin_prepare(unsigned int w, unsigned int h) {
   XSetWindowAttributes wa = {.override_redirect = True,
                              .background_pixel = 0,
                              .border_pixel = 0,
-                             .colormap = cmap,
+                             .colormap = opaquecmap,
                              .event_mask = NoEventMask};
   int x = m->mx + (m->mw - (int)w) / 2;
   int y = m->my + (m->mh - (int)h) / 2;
 
   if (!switchwin) {
-    switchwin = XCreateWindow(dpy, root, x, y, w, h, 0, depth, InputOutput,
-                              visual,
+    switchwin = XCreateWindow(dpy, root, x, y, w, h, 0, opaquedepth, InputOutput,
+                              opaquevisual,
                               CWOverrideRedirect | CWBackPixel |
                                   CWBorderPixel | CWColormap | CWEventMask,
                               &wa);
@@ -4995,108 +4916,39 @@ static void switcherwin_prepare(unsigned int w, unsigned int h) {
     XChangeProperty(dpy, switchwin, netatom[NetWMWindowType], XA_ATOM, 32,
                     PropModeReplace,
                     (unsigned char *)&netatom[NetWMWindowTypeTooltip], 1);
-    switchdrw = drw_create(dpy, screen, switchwin, w, h, visual, depth, cmap);
+    switchdrw = drw_create(dpy, screen, switchwin, w, h, opaquevisual, opaquedepth, opaquecmap);
     drw_setfontset(switchdrw, fonts_set);
   }
   drw_resize(switchdrw, w, h);
   XMoveResizeWindow(dpy, switchwin, x, y, w, h);
 }
 
-/* keep the highlight inside the visible rows */
-static void switcherclamp(int nvis) {
-  if (switchersel < switcheroff)
-    switcheroff = switchersel;
-  if (switchersel >= switcheroff + nvis)
-    switcheroff = switchersel - nvis + 1;
-  if (switcheroff > switchern - nvis)
-    switcheroff = switchern - nvis;
+/* keep the selected row inside the visible rows */
+static void switcherclamp(int cols, int rows) {
+  int totalrows = (switchern + cols - 1) / cols;
+  int selrow = switchersel / cols;
+
+  if (selrow < switcheroff)
+    switcheroff = selrow;
+  if (selrow >= switcheroff + rows)
+    switcheroff = selrow - rows + 1;
+  if (switcheroff > totalrows - rows)
+    switcheroff = totalrows - rows;
   if (switcheroff < 0)
     switcheroff = 0;
 }
 
+/* Windows-style thumbnail cards in a grid: cards wrap to the next row when
+   they no longer fit the monitor width; rows scroll only when they exceed the
+   monitor height. Always thumbnails (with hoverpreview's own icon/placeholder
+   fallback); the window icon shares the title row below each card. */
 static void switcherdraw(void) {
   Monitor *m = selmon;
   Client *c;
   Picture ic = None;
-  unsigned int iw = 0, ih = 0;
-  unsigned int w, h, tw = 0, textw, tagw;
-  int lh, rh, pad, isz, rows, row, i, ry, tag;
-  char titlebuf[512], tagbuf[16];
-
-  if (switcher_layout == SwitcherStrip) {
-    switcherdrawstrip();
-    return;
-  }
-  if (switchern <= 0)
-    return;
-  lh = (int)drw->fonts->h;
-  rh = MAX(lh + 10, (int)ICONSIZE + 10);
-  pad = 8;
-  isz = (int)ICONSIZE;
-  /* the widest title sets the width */
-  for (i = 0; i < switchern; i++) {
-    w = drw_fontset_getwidth(drw, switcherlist[i]->name);
-    if (w > tw)
-      tw = w;
-  }
-  w = tw + (unsigned int)(pad * 2 + isz + ICONSPACING + 48);
-  if (w < 280)
-    w = 280;
-  if (w > (unsigned int)(m->mw - 80))
-    w = (unsigned int)MAX(m->mw - 80, 280);
-  rows = MIN(switchern, (int)switcher_maxrows);
-  if (rows < 1)
-    rows = 1;
-  h = (unsigned int)(rows * rh + pad * 2);
-  while (rows > 1 && h > (unsigned int)MAX(m->mh - 80, rh + pad * 2)) {
-    rows--;
-    h = (unsigned int)(rows * rh + pad * 2);
-  }
-  switcherwin_prepare(w, h);
-  switcherclamp(rows);
-  drw_setscheme(switchdrw, scheme[SchemeTooltip]);
-  drw_rect(switchdrw, 0, 0, w, h, 1, 1); /* solid background */
-  for (row = 0; row < rows; row++) {
-    int scm, tx;
-    i = switcheroff + row;
-    c = switcherlist[i];
-    ry = pad + row * rh;
-    scm = (i == switchersel) ? SchemeSel : (HIDDEN(c) ? SchemeHid : SchemeNorm);
-    drw_setscheme(switchdrw, scheme[scm]);
-    drw_rect(switchdrw, 0, (unsigned int)ry, w, (unsigned int)rh, 1, 1);
-    if (tabicon_get(c, scm, &ic, &iw, &ih) && ic != None)
-      drw_pic(switchdrw, pad + (isz - (int)iw) / 2, ry + (rh - (int)ih) / 2,
-              iw, ih, ic);
-    tx = pad + isz + ICONSPACING;
-    textw = w - (unsigned int)tx - 48;
-    hoverellipsize(c->name, titlebuf, sizeof titlebuf, (int)textw);
-    drw_text(switchdrw, tx, ry, textw, (unsigned int)rh, 0, titlebuf, 0, 0);
-    for (tag = 0; tag < LENGTH(tags) && !(c->tags & 1 << tag); tag++)
-      ;
-    if (tag >= LENGTH(tags))
-      tag = 0;
-    snprintf(tagbuf, sizeof tagbuf, "%d", tag + 1);
-    tagw = drw_fontset_getwidth(drw, tagbuf);
-    drw_text(switchdrw, (int)w - pad - (int)tagw, ry, tagw, (unsigned int)rh,
-             0, tagbuf, 0, 0);
-  }
-  /* map before copying: draws on an unmapped window are discarded on the
-     first map, so the server processes map + copy in order, no flash */
-  XMapRaised(dpy, switchwin);
-  drw_map(switchdrw, switchwin, 0, 0, w, h);
-  XFlush(dpy);
-}
-
-/* Windows-style horizontal strip: centred thumbnail cards, one row, the
-   selection stays visible by scrolling. Always thumbnails (with
-   hoverpreview's own icon/placeholder fallback); the window icon shares
-   the title row below each card. */
-static void switcherdrawstrip(void) {
-  Monitor *m = selmon;
-  Client *c;
-  Picture ic = None;
   unsigned int w, h, iw = 0, ih = 0;
-  int lh, pad, gap, cardw, cardh, thumbh, nvis, row, idx, cx, cy;
+  int lh, pad, gap, previeww, cardw, cardh, thumbh, cols, totalrows, maxrows;
+  int rows, r, col, idx, cx, cy;
   int avail, ty, tw2, th2, isz, trow;
   unsigned int tw;
   char titlebuf[512];
@@ -5106,80 +4958,87 @@ static void switcherdrawstrip(void) {
   lh = (int)drw->fonts->h;
   pad = 12;
   gap = 10;
-  cardw = (int)switcher_cardw;
-  if (cardw < 120)
-    cardw = 120;
-  thumbh = cardw * 9 / 16;
-  if (thumbh < 48)
-    thumbh = 48;
+  previeww = MAX((int)switcher_preview_w, 112);
+  cardw = previeww + 8;
+  thumbh = previeww * 9 / 16;
   /* title row: icon + title share one line; the row fits the icon box
      so a taller icon never bleeds into the thumbnail */
   isz = (int)ICONSIZE;
   trow = MAX(lh, isz + 2);
   cardh = thumbh + trow + 12;
-  nvis = (m->mw - 160) / (cardw + gap);
-  if (nvis < 1)
-    nvis = 1;
-  if (nvis > switchern)
-    nvis = switchern;
-  switcherclamp(nvis);
-  w = (unsigned int)(nvis * (cardw + gap) - gap + pad * 2);
-  h = (unsigned int)(cardh + pad * 2);
+  cols = (m->mw - 160) / (cardw + gap);
+  if (cols < 1)
+    cols = 1;
+  if (cols > switchern)
+    cols = switchern;
+  totalrows = (switchern + cols - 1) / cols;
+  maxrows = (m->mh - 80) / (cardh + gap);
+  if (maxrows < 1)
+    maxrows = 1;
+  rows = MIN(totalrows, maxrows);
+  switcherclamp(cols, rows);
+  w = (unsigned int)(cols * (cardw + gap) - gap + pad * 2);
+  h = (unsigned int)(rows * cardh + (rows - 1) * gap + pad * 2);
   switcherwin_prepare(w, h);
-  drw_setscheme(switchdrw, scheme[SchemeTooltip]);
+  drw_setscheme(switchdrw, winscheme[SchemeTooltip]);
   drw_rect(switchdrw, 0, 0, w, h, 1, 1); /* solid background */
-  for (row = 0; row < nvis; row++) {
-    int scm, tx;
-    idx = switcheroff + row;
-    c = switcherlist[idx];
-    cx = pad + row * (cardw + gap);
-    cy = pad;
-    scm = (idx == switchersel) ? SchemeSel : (HIDDEN(c) ? SchemeHid : SchemeNorm);
-    drw_setscheme(switchdrw, scheme[scm]);
-    drw_rect(switchdrw, (unsigned int)cx, (unsigned int)cy,
-             (unsigned int)cardw, (unsigned int)cardh, 1, 1);
-    /* keep the aspect ratio: fit the sampled client contents into the thumb
-       box and centre the result (letterbox), never stretch. c->w/h describe
-       the frame; hoverpreview samples c->win below the titlebar, so use the
-       contents here or the image stretches when a titlebar is shown */
-    tw2 = cardw - 8;
-    th2 = thumbh;
-    {
-      int cw, ch;
+  for (r = 0; r < rows; r++) {
+    for (col = 0; col < cols; col++) {
+      int scm, tx;
 
-      clientcontentsize(c, &cw, &ch);
-      if ((long)cw * th2 > (long)ch * tw2)
-        th2 = (ch * tw2 + cw / 2) / cw;
-      else
-        tw2 = (cw * th2 + ch / 2) / ch;
+      idx = (switcheroff + r) * cols + col;
+      if (idx >= switchern)
+        break;
+      c = switcherlist[idx];
+      cx = pad + col * (cardw + gap);
+      cy = pad + r * (cardh + gap);
+      scm = (idx == switchersel) ? SchemeSel : (HIDDEN(c) ? SchemeHid : SchemeNorm);
+      drw_setscheme(switchdrw, winscheme[scm]);
+      drw_rect(switchdrw, (unsigned int)cx, (unsigned int)cy,
+               (unsigned int)cardw, (unsigned int)cardh, 1, 1);
+      /* keep the aspect ratio: fit the sampled client contents into the thumb
+         box and centre the result (letterbox), never stretch. c->w/h describe
+         the frame; hoverpreview samples c->win below the titlebar, so use the
+         contents here or the image stretches when a titlebar is shown */
+      tw2 = previeww;
+      th2 = thumbh;
+      {
+        int cw, ch;
+
+        clientcontentsize(c, &cw, &ch);
+        if ((long)cw * th2 > (long)ch * tw2)
+          th2 = (ch * tw2 + cw / 2) / cw;
+        else
+          tw2 = (cw * th2 + ch / 2) / ch;
+      }
+      if (tw2 < 1)
+        tw2 = 1;
+      if (th2 < 1)
+        th2 = 1;
+      hoverpreview(switchdrw, c, cx + 4 + (previeww - tw2) / 2,
+                   cy + 4 + (thumbh - th2) / 2, tw2, th2);
+      /* title row: the window icon left of the title, so same-titled
+         windows stay identifiable; the icon+title group is centred as
+         one block, so the gap between them stays ICONSPACING */
+      ty = cy + 4 + thumbh + 4;
+      if (tabicon_get(c, scm, &ic, &iw, &ih) && ic != None) {
+        avail = previeww - isz - ICONSPACING;
+      } else {
+        iw = 0;
+        avail = previeww;
+      }
+      hoverellipsize(c->name, titlebuf, sizeof titlebuf, avail);
+      tw = drw_fontset_getwidth(switchdrw, titlebuf);
+      if ((int)tw > avail)
+        tw = (unsigned int)avail;
+      tx = cx + 4 + (avail - (int)tw) / 2;
+      if (iw) {
+        drw_pic(switchdrw, tx + (isz - (int)iw) / 2,
+                ty + (trow - (int)ih) / 2, iw, ih, ic);
+        tx += isz + ICONSPACING;
+      }
+      drw_text(switchdrw, tx, ty, tw, (unsigned int)trow, 0, titlebuf, 0, 0);
     }
-    if (tw2 < 1)
-      tw2 = 1;
-    if (th2 < 1)
-      th2 = 1;
-    hoverpreview(switchdrw, c, cx + 4 + (cardw - 8 - tw2) / 2,
-                 cy + 4 + (thumbh - th2) / 2, tw2, th2);
-    /* title row: the window icon left of the title, so same-titled
-       windows stay identifiable; the icon+title group is centred as
-       one block, so the gap between them stays ICONSPACING */
-    ty = cy + 4 + thumbh + 4;
-    if (tabicon_get(c, scm, &ic, &iw, &ih) && ic != None) {
-      avail = cardw - 8 - isz - ICONSPACING;
-    } else {
-      iw = 0;
-      avail = cardw - 8;
-    }
-    hoverellipsize(c->name, titlebuf, sizeof titlebuf, avail);
-    tw = drw_fontset_getwidth(switchdrw, titlebuf);
-    if ((int)tw > avail)
-      tw = (unsigned int)avail;
-    tx = cx + 4 + (avail - (int)tw) / 2;
-    if (iw) {
-      drw_pic(switchdrw, tx + (isz - (int)iw) / 2,
-              ty + (trow - (int)ih) / 2, iw, ih, ic);
-      tx += isz + ICONSPACING;
-    }
-    drw_text(switchdrw, tx, ty, tw, (unsigned int)trow, 0, titlebuf, 0, 0);
   }
   /* map before copying: draws on an unmapped window are discarded on the
      first map, so the server processes map + copy in order, no flash */
@@ -5560,7 +5419,7 @@ void manage(Window w, XWindowAttributes *wa, int mapped) {
      and the titlebar (when enabled) comes on top inside the frame */
   c->h = c->oldh = c->h + titleh(c);
   createframe(c);
-  XSetWindowBorder(dpy, c->frame, scheme[SchemeNorm][ColBorder].pixel);
+  XSetWindowBorder(dpy, c->frame, winscheme[SchemeNorm][ColBorder].pixel);
   updatewindowtype(c);
   updatesizehints(c);
   updatewmhints(c);
@@ -5732,20 +5591,15 @@ void motionnotify(XEvent *e) {
   Monitor *m;
   XMotionEvent *ev = &e->xmotion;
 
+#if HOVER_PREVIEWS
   if (ev->window == selmon->barwin) {
-    /* moving between tags/tabs while hovering */
+    /* moving between tabs while hovering */
     hoverupdate(selmon, ev->x);
     return;
   }
-  for (m = mons; m; m = m->next)
-    if (ev->window == m->tagwin) {
-      hoverhide(); /* touching the preview dismisses it */
-      return;
-    }
+#endif
   if (ev->window != root)
     return;
-  if (selmon->previewshow)
-    hoverhide(); /* pointer left the bar */
   if ((m = recttomon(ev->x_root, ev->y_root, 1, 1)) != mon && mon) {
     unfocus(selmon->sel, 1);
     selmon = m;
@@ -6178,18 +6032,20 @@ void run(void) {
   /* main event loop */
   XSync(dpy, False);
   while (running) {
-    /* poll is the single blocking point: it wakes on X events, on the
-       hover delay, or on the preview refresh interval; timeout -1
-       blocks indefinitely when no hover is pending */
+    /* poll is the single blocking point: it wakes on X events, on the tray
+       timers, or (with previews enabled) on the hover delay or preview
+       refresh interval; timeout -1 blocks indefinitely when nothing waits */
     struct pollfd pfd[2] = {
       {.fd = ConnectionNumber(dpy), .events = POLLIN},
       {.fd = reloadpipe[0], .events = POLLIN},
     };
     int timeout = -1;
+#if HOVER_PREVIEWS
     if (hoverarm)
       timeout = MAX((int)(hoverstart + hover_delay - hovernow()), 0);
     else if (hoverc && !HIDDEN(hoverc) && hover_preview_refresh)
       timeout = hover_preview_refresh;
+#endif
     if (traytimer) {
       int64_t rem = (int64_t)(traytimer - hovernow());
       int t = rem > 0 ? (int)rem : 0;
@@ -6224,10 +6080,12 @@ void run(void) {
         updatesystray(3);
     }
     if (r == 0) {
+#if HOVER_PREVIEWS
       if (hoverarm)
         hoverfire();
       else
         hoverrefresh();
+#endif
       continue;
     }
     if (r < 0 && errno == EINTR)
@@ -6767,7 +6625,7 @@ static void initreloadpipe(void) {
 
 /* init appearance */
 static void initschemes(void) {
-  int i;
+  int i, j;
 
   scheme = ecalloc(LENGTH(colors) + 1, sizeof(Clr *));
   /* the extra slot is the status working scheme: status drawing mutates
@@ -6777,6 +6635,21 @@ static void initschemes(void) {
       drw_scm_create(drw, colors[SchemeStatus], alphas[SchemeStatus], 3);
   for (i = 0; i < LENGTH(colors); i++)
     scheme[i] = drw_scm_create(drw, colors[i], alphas[i], 3);
+  if (opaqueactive) {
+    opaquescheme = ecalloc(LENGTH(colors) + 1, sizeof(Clr *));
+    for (i = 0; i < LENGTH(colors) + 1; i++) {
+      opaquescheme[i] = ecalloc(3, sizeof(Clr));
+      for (j = 0; j < 3; j++) {
+        opaquescheme[i][j] = scheme[i][j];
+        opaquescheme[i][j].pixel =
+            (opaquescheme[i][j].pixel & 0xffffffUL) | 0xff000000UL;
+        opaquescheme[i][j].color.alpha = 0xffff;
+      }
+    }
+    winscheme = opaquescheme;
+  } else {
+    winscheme = scheme;
+  }
 }
 
 /* init the system tray and the bar windows */
@@ -6920,7 +6793,7 @@ void showhide(Client *c, int *rootheight) {
     showhide(c->snext, rootheight);
   } else {
     /* hide clients bottom up: park the frame offscreen but keep it mapped
-       so composite snapshots (tag hover_previews) keep working */
+       so composite hidden-client snapshots keep working */
     showhide(c->snext, rootheight);
 
     /* root height is only needed to park a client below every monitor; read
@@ -7532,7 +7405,9 @@ static void toggletabmode(const Arg *arg, unsigned int event) {
   for (m = mons; m; m = m->next)
     for (c = m->clients; c; c = c->next)
       updateicon(c);
+#if HOVER_PREVIEWS
   hoverhide();
+#endif
   drawbars();
 }
 
@@ -7680,7 +7555,6 @@ void toggleview(const Arg *arg, unsigned int event) {
       selmon->tagset[selmon->seltags] ^ (arg->ui & TAGMASK);
 
   if (newtagset) {
-    takepreview();
     selmon->tagset[selmon->seltags] = newtagset;
 
     if (newtagset == TAGMASK) {
@@ -7706,6 +7580,7 @@ void toggleview(const Arg *arg, unsigned int event) {
   }
 }
 
+#if HOVER_PREVIEWS
 void freehspic(Client *c) {
   if (c->hspic) {
     XRenderFreePicture(dpy, c->hspic);
@@ -7717,6 +7592,7 @@ void freehspic(Client *c) {
   }
   c->hspw = c->hsph = 0;
 }
+#endif
 
 void freeicon(Client *c) {
   if (c->icon) {
@@ -7755,7 +7631,7 @@ void unfocus(Client *c, int setfocus) {
     return;
   grabbuttons(c, 0);
   if (c->frame != None)
-    XSetWindowBorder(dpy, c->frame, scheme[SchemeNorm][ColBorder].pixel);
+    XSetWindowBorder(dpy, c->frame, winscheme[SchemeNorm][ColBorder].pixel);
   if (setfocus) {
     XSetInputFocus(dpy, root, RevertToPointerRoot, CurrentTime);
     XDeleteProperty(dpy, root, netatom[NetActiveWindow]);
@@ -7770,7 +7646,9 @@ void unmanage(Client *c, int destroyed) {
   detach(c);
   detachstack(c);
   freeicon(c);
+#if HOVER_PREVIEWS
   freehspic(c);
+#endif
   freestage(c);
   if (!destroyed) {
     wc.border_width = c->oldbw;
@@ -7805,8 +7683,10 @@ void unmapnotify(XEvent *e) {
       c->ignoreunmap--;
       return;
     }
+#if HOVER_PREVIEWS
     if (c == hoverc)
       hoverhide();
+#endif
     if (ev->send_event) {
       /* client-initiated withdraw (XWithdrawWindow, used by minimize-to-tray):
          treat like hide()'s Iconic, otherwise focusstackvis would select
@@ -7845,26 +7725,6 @@ void updatebars(void) {
                                            PointerMotionMask};
   XClassHint ch = {"dwm", "dwm"};
   for (m = mons; m; m = m->next) {
-    int dw, dh;
-
-    previewsize(m, m->mw, m->mh, &dw, &dh);
-    if (!m->tagwin) {
-      XSetWindowAttributes twa = {
-          .override_redirect = True,
-          .background_pixel = scheme[SchemeTooltip][ColBg].pixel,
-          .border_pixel = 0,
-          .colormap = cmap,
-          .event_mask = PointerMotionMask};
-      m->tagwin = XCreateWindow(dpy, root, m->wx + sp, m->by + vp + bh,
-                                dw + hover_pad * 2, dh + hover_pad * 2, 0, depth,
-                                InputOutput, visual,
-                                CWOverrideRedirect | CWBackPixel |
-                                    CWBorderPixel | CWColormap | CWEventMask,
-                                &twa);
-      XUnmapWindow(dpy, m->tagwin);
-    }
-    XMoveResizeWindow(dpy, m->tagwin, m->wx + sp, m->by + vp + bh,
-                      dw + hover_pad * 2, dh + hover_pad * 2);
     if (!m->barwin) {
       /* flat mode takes a real X border (picom can round it); it lives inside
          the bar rect like the 32-bit systray window's, so the inner size is
@@ -8469,13 +8329,11 @@ static void updatewindowcolors(void) {
       XChangeWindowAttributes(dpy, m->barwin, CWBackPixel | CWBorderPixel,
                               &wa);
     }
-    if (m->tagwin)
-      XSetWindowBackground(dpy, m->tagwin, scheme[SchemeTooltip][ColBg].pixel);
     for (c = m->clients; c; c = c->next)
       if (c->frame != None)
         XSetWindowBorder(dpy, c->frame,
-                         (c == m->sel ? scheme[SchemeSel]
-                                      : scheme[SchemeNorm])[ColBorder].pixel);
+                         (c == m->sel ? winscheme[SchemeSel]
+                                      : winscheme[SchemeNorm])[ColBorder].pixel);
   }
   if (!systray)
     return;
@@ -8504,16 +8362,22 @@ static void updatewindowcolors(void) {
 
 /* SIGUSR1: reload X resources and rebuild color schemes without a restart */
 static void reloadtheme(void) {
+#if HOVER_PREVIEWS
   hoverhide();
+#endif
   freeschemes();
   loadxrdb();
   reloadcursors();
   initschemes();
   drw_setscheme(drw, scheme[SchemeNorm]);
+  if (framedrw)
+    drw_setscheme(framedrw, winscheme[SchemeNorm]);
+#if HOVER_PREVIEWS
   if (tooldrw)
-    drw_setscheme(tooldrw, scheme[SchemeTooltip]);
+    drw_setscheme(tooldrw, winscheme[SchemeTooltip]);
+#endif
   if (switchdrw)
-    drw_setscheme(switchdrw, scheme[SchemeTooltip]);
+    drw_setscheme(switchdrw, winscheme[SchemeTooltip]);
   updatewindowcolors();
   drawbars();
   updatesystray(2);
@@ -8733,7 +8597,6 @@ void view(const Arg *arg, unsigned int event) {
 
   if ((arg->ui & TAGMASK) == selmon->tagset[selmon->seltags])
     return;
-  takepreview();
   selmon->seltags ^= 1; /* toggle sel tagset */
   if (arg->ui & TAGMASK) {
     selmon->tagset[selmon->seltags] = arg->ui & TAGMASK;
@@ -8876,6 +8739,32 @@ void xinitvisual() {
     depth = DefaultDepth(dpy, screen);
     cmap = DefaultColormap(dpy, screen);
     useargb = 0;
+  }
+
+  opaquevisual = visual;
+  opaquedepth = depth;
+  opaquecmap = cmap;
+  opaqueactive = 0;
+  if (opaque_windows && depth != 24) {
+    XVisualInfo otpl = {.screen = screen, .depth = 24, .class = TrueColor};
+
+    infos = XGetVisualInfo(dpy, masks, &otpl, &nitems);
+    for (i = 0; i < nitems; i++) {
+      fmt = XRenderFindVisualFormat(dpy, infos[i].visual);
+      if (fmt && fmt->type == PictTypeDirect && !fmt->direct.alphaMask) {
+        opaquevisual = infos[i].visual;
+        opaquedepth = infos[i].depth;
+        opaquecmap = XCreateColormap(dpy, root, opaquevisual, AllocNone);
+        opaqueactive = 1;
+        break;
+      }
+    }
+    XFree(infos);
+    if (!opaqueactive) {
+      opaquevisual = visual;
+      opaquedepth = depth;
+      opaquecmap = cmap;
+    }
   }
 }
 

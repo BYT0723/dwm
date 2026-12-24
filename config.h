@@ -194,11 +194,16 @@ static const int topbar  = 1;  /* 0 means bottom bar */
  * separate systray window */
 typedef enum { BarModeArgb, BarModeFlat } BarMode;
 static const      BarMode bar_mode     = BarModeArgb;
-static const          int bar_fontpad  = 8;
-static const          int bar_pad_v    = 2;  /* vertical padding of bar */
-static const          int bar_pad_h    = 2;  /* horizontal padding of bar */
-static const unsigned int bar_borderpx = 1;  /* bar and pill outline width in px; 0 = no outline */
-static const          char host[]      = "";
+
+/* Opaque windows: 1 = client frames, hover previews and the switcher use an
+ * opaque 24-bit visual with opaque scheme colours (the bar still follows
+ * bar_mode); 0 = they share the bar's visual. No effect with BarModeFlat. */
+static const          int opaque_windows = 0;
+static const          int bar_fontpad    = 8;
+static const          int bar_pad_v      = 2;  /* vertical padding of bar */
+static const          int bar_pad_h      = 2;  /* horizontal padding of bar */
+static const unsigned int bar_borderpx   = 1;  /* bar and pill outline width in px; 0 = no outline */
+static const          char host[]        = "";
 
 #define ICONSIZE (bh - 2 * bar_borderpx - 4) /* or adaptively preserve 2 pixels each side */
 #define ICONSPACING 4 /* space between icon and title */
@@ -293,9 +298,20 @@ static const BarItem bar_left_portrait[] = {
 #define bar_center_portrait bar_center
 #define bar_right_portrait bar_right
 
+/* tags pill layout: compile-time switch (no runtime toggle).
+ * 1 = Compact: one pill with the selected tag's [icon name] on the left and
+ *     a fixed row of status dots on the right (tiny dot = empty, filled =
+ *     occupied/selected).
+ * 0 = Full: every tag draws its own [icon name] pill, widths vary with
+ *     occupancy.
+ * The unused layout's code and constants are not compiled. */
+#define TAG_PILL_COMPACT 1
+
 /* tags[] only defines the number of tags (TAGMASK depends on LENGTH(tags)); its text is not rendered. */
 static const char tag_text[]   = "{icon} {name}";  /* tag text template; placeholders: {name}, {icon}, {index} */
-static const char tag_combo_text[] = "󰕘  [{count}]";  /* TagPillCompact multi-select label in the fixed left cell; placeholder: {count} */
+#if TAG_PILL_COMPACT
+static const char tag_combo_text[] = "󰕘  [{count}]";  /* Compact multi-select label in the fixed left cell; placeholder: {count} */
+#endif
 static const char *tags[]      = {
   "",
   "",
@@ -325,19 +341,14 @@ static const char *tag_names[] = {
 static const unsigned int pill_radius = 6;
 static const unsigned int pill_gap    = 6;
 
-/* tags pill rendering mode:
- * TagPillFull:    every tag draws its own [icon name] (tag_text), widths vary with occupancy
- * TagPillCompact: one pill with the selected tag's [icon name] on the left and
- *   a fixed row of status dots on the right (tiny dot = empty, filled = occupied/selected) */
-typedef enum { TagPillFull, TagPillCompact } TagPillMode;
-static TagPillMode tag_pill_mode = TagPillCompact;
-
-/* TagPillCompact status dots: radius in px and gap in px between dot hitboxes */
+#if TAG_PILL_COMPACT
+/* Compact status dots: radius in px and gap in px between dot hitboxes */
 static const unsigned int tag_dot_radius = 4;
 static const unsigned int tag_sel_dot_radius = 6;  /* selected dot, centred in the same pitch cell; clamped to keep clear of neighbours */
 static const unsigned int tag_dot_gap    = 8;
-/* TagPillCompact empty dot: tiny filled dot in SchemeTagNorm fg, 0 = draw nothing (keep spacing) */
+/* Compact empty dot: tiny filled dot in SchemeTagNorm fg, 0 = draw nothing (keep spacing) */
 static const unsigned int tag_empty_dot_radius = 1;
+#endif
 
 /* stacked status rows: point size of the half-height rows, derived from
    fonts[] above, so family and fallback order stay identical to the bar.
@@ -402,26 +413,25 @@ static const          int title_align     = 1;          /* text alignment, icon 
 static const         char title_text[]    = "{title}";  /* titlebar text template; placeholders: {title}, {class} (same as tab_text) */
 static const         char *title_btns[]   = { "", "", "" }; /* titlebar buttons, left to right: minimize, maximize, close. The order is fixed (0 = hide, 1 = togglefloating, 2 = killclient); only the labels are configurable. */
 
-// tag and client preview, off by default: enabling it makes every tag switch
-// snapshot the whole monitor (for the tag hover preview) and the client-tab
-// tooltip re-composite its window while hovered
-static const          int hover_previews         = 0;    /* 1 = tag snapshots + client-tab hover tooltip; 0 = disabled */
+// hover previews: compile-time opt-in. 0 compiles out the hidden-client
+// snapshots and client-tab tooltip; 1 builds them (switcher thumbnails stay
+// available either way).
+#define HOVER_PREVIEWS 1
+#if HOVER_PREVIEWS
 static const unsigned int hover_delay            = 500;  /* ms of resting on a tab before the tooltip appears */
-static const unsigned int hover_preview_h        = 240;  /* max live preview height; width scales by aspect */
+static const unsigned int hover_preview_w        = 720;  /* max live preview width; height scales by aspect */
 static const unsigned int hover_preview_refresh  = 300;  /* ms between live preview refreshes */
 static const unsigned int hover_pad              = 6;    /* tooltip content padding from the border */
 static const unsigned int hover_gap              = 4;    /* gap between the preview and the title */
-static const unsigned int hover_preview_borderpx = 2;    /* px highlight border around the live preview, in colors[x][2] */
+#endif
+static const unsigned int hover_preview_borderpx = 2;    /* px highlight border around previews (switcher cards and live previews) */
 
 /* Window switcher overlay: the switcher row in keys[] below drives it —
    the row's key cycles the highlight (Shift+key steps back), the row's
-   modifiers are the hold that commits on release.
-   SwitcherList: vertical icon+title list; SwitcherStrip: Windows-style
-   horizontal thumbnail cards (always thumbnails, title below). */
-typedef enum { SwitcherList, SwitcherStrip } SwitcherLayout;
-static SwitcherLayout switcher_layout = SwitcherStrip;
-static const unsigned int switcher_maxrows = 10;  /* max visible OSD rows, the list scrolls past this */
-static const unsigned int switcher_cardw = 200;   /* strip card width in px (thumbnail is 16:9 inside) */
+   modifiers are the hold that commits on release. Windows-style thumbnail
+   cards wrap into extra rows when they exceed the monitor width; title
+   below each card. */
+static const unsigned int switcher_preview_w = 240;   /* thumbnail preview width in px; card width and 16:9 height derive from it */
 
 /*--- keys: key/button bindings and the status click command -----------------*/
 

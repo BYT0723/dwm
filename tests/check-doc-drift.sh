@@ -2,7 +2,7 @@
 # Doc drift checks: the maintained docs must keep up with config.h and
 # docs/specs. Catches the two failures that already happened once:
 #   - README advertising a binding that no longer exists (Mod+w),
-#   - docs naming a knob that was renamed (previews -> hover_previews).
+#   - docs naming a knob that was renamed (previews -> hover_previews -> HOVER_PREVIEWS).
 #
 # 1. every `Mod+...` combo in README.md exists in config.h keys[] with the
 #    same modifier set;

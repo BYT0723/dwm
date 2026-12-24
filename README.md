@@ -28,8 +28,8 @@ three-zone bar, tab pills, per-client titlebars, vanitygaps layouts, and a
   and finally the ICCCM `WM_HINTS` icon. The theme name comes from XSettings
   (`Net/IconThemeName`), falling back to the GTK settings files and hicolor.
   Missing every source falls back to `tab_icon_path` in the tab row.
-- **Window switcher**: `Mod+grave` opens an Alt-Tab style overlay (`SwitcherList` or
-  `SwitcherStrip` thumbnail cards), collects windows from every monitor and tag,
+- **Window switcher**: `Mod+grave` opens an Alt-Tab style overlay with thumbnail
+  cards, collects windows from every monitor and tag,
   cycles while the modifier is held and commits on release.
 - **Desktop mode**: `Mod+Shift+d` (or clicking the tags-pill left segment)
   toggles a per-monitor desktop mode: every client on that monitor is hidden,
@@ -63,10 +63,12 @@ three-zone bar, tab pills, per-client titlebars, vanitygaps layouts, and a
 
 ## Quick Start
 
-### Option A: full desktop bootstrap (Arch Linux only)
+### Option A: dwm bootstrap (Arch Linux only)
 
-`install.sh` rebuilds the whole environment on bare Arch: compilers, X11,
-fonts, shell, terminal, `picom`/`rofi`/`dunst`, apps, dwm build, dotfile deploy.
+`install.sh` installs what dwm itself needs on Arch: build dependencies,
+fonts, the dwm binary, and the `~/.dwm` scripts plus status ids. Shell,
+terminal, desktop apps and dotfiles are handled by the
+[dotfile](https://github.com/BYT0723/dotfile) repo installer.
 
 ```shell
 git clone https://github.com/BYT0723/dwm.git
@@ -74,14 +76,13 @@ cd dwm
 chmod +x install.sh
 
 ./install.sh            # interactive phase picker (dialog checklist)
-./install.sh --all      # all 10 phases, no prompts
+./install.sh --all      # all 5 phases, no prompts
 ./install.sh --all --cn # same, with CN mirrors (ghfast + archlinuxcn)
 ./install.sh --dry-run  # preview only
 ```
 
-Phases: 0 bootstrap (paru/dialog) → 1 build deps → 2 X11 tools → 3 fonts →
-4 shell → 5 terminal/CLI → 6 desktop components → 7 apps → 8 `make clean
-install` + `make install-ids` → 9 deploy `~/.dwm` + dotfiles → 10 verify.
+Phases: 0 prerequisites (paru/dialog) → 1 build deps → 2 fonts → 3 `make clean
+install` → 4 deploy `~/.dwm` scripts + `make install-ids` → 5 verify.
 
 ### Option B: build dwm only
 
@@ -100,7 +101,7 @@ Build (see `install.sh` Phase 1 / `config.mk` `LIBS`):
 - `base-devel` (make, cc), `libX11`, `libXinerama`, `libXft`, `libXrender`
 - `imlib2` (client icon loading, status tab icons), `fontconfig` + `freetype2`
 
-Runtime (full list + consumer script per package: `install.sh` Phases 2–7):
+Runtime (desktop components + consumer scripts: [dotfile](https://github.com/BYT0723/dotfile) installer and [scripts](https://github.com/BYT0723/scripts)):
 
 - `picom`, `xautolock` (+ `xprintidle`), `network-manager-applet`, `fcitx5`, `udiskie`
 - `imlib2` for status bar tab icons (already in the Option B one-liner above)
@@ -115,11 +116,11 @@ Runtime (full list + consumer script per package: `install.sh` Phases 2–7):
 | `make` / `make clean && make`                 | Build `dwm` (must stay warning-free)                                           |
 | `sudo make install`                           | Binary + man page (`PREFIX=/usr/local`, see `config.mk`); never writes `$HOME` |
 | `make install-ids [STATUS_IDS_DIR=...]`       | Explicit opt-in: ship generated `contrib/status-ids.sh` to `~/.dwm` (only when changed); `install.sh` runs it |
-| `make test`                                   | X-free checks: `barparse` geometry/parsing, status-ids + key/doc drift, hold/switcher guards |
-| `make check-x`                                | X regression suite: 14 Xvfb checks on displays `:60`–`:73`, serially |
+| `make test`                                   | X-free checks: `barparse`/`deskicon`/`xsettings` units, status-ids + key/doc drift |
+| `make check-x`                                | X regression suite: 15 Xvfb checks on displays `:60`–`:74`, serially |
 | `make smoke`                                  | E2E bar test on a private Xvfb display (screenshot, click scan, pill graphics) |
 | `make clean` / `make dist` / `make distcheck` / `make uninstall` | Clean artifacts / build tarball / build tarball and verify it compiles / uninstall |
-| `./install.sh [--all] [--cn] [--dry-run]`     | Full Arch environment bootstrap (see Quick Start)                              |
+| `./install.sh [--all] [--cn] [--dry-run]`     | Arch bootstrap: build deps, fonts, dwm install, `~/.dwm` scripts (see Quick Start) |
 
 `make check-x` and `make smoke` additionally need `Xvfb`, `xterm`, `xdotool`,
 `xsetroot`, `xwd` and ImageMagick (`convert`/`compare`). They start dwm on a
@@ -201,7 +202,7 @@ character id (`status-ids.def`); clicks report the id back as `$INDEX`.
 ## Related Repos
 
 - Runtime scripts (`~/.dwm`, status daemon, launcher, tools): [BYT0723/scripts](https://github.com/BYT0723/scripts)
-- Dotfiles deployed by `install.sh` Phase 9: [BYT0723/dotfile](https://github.com/BYT0723/dotfile)
+- Dotfiles and generic desktop bootstrap: [BYT0723/dotfile](https://github.com/BYT0723/dotfile)
 - Upstream: [suckless dwm](https://git.suckless.org/dwm) (tracked as the `suckless` git remote)
 
 ## Contributing

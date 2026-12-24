@@ -188,10 +188,9 @@ if [ -s "$ROOT/tests/.smoke-bar-back.png" ]; then
   fi
 fi
 
-# preview option: with previews on, hovering a client tab shows a tooltip and
-# (after leaving a tag) hovering a tag shows its snapshot; with previews off
-# (the default) neither appears. Sweep the pointer along the bar and report
-# whether any frame differs from the off-bar baseline.
+# preview option: with previews on, hovering a client tab shows a tooltip;
+# with previews off (the default) it does not. Sweep the pointer along the
+# bar and report whether any frame differs from the off-bar baseline.
 #   hover_sweep LO HI BASEPNG  -> 0 = all frames identical, 1 = something showed
 hover_sweep() {
   x=$1
@@ -221,28 +220,18 @@ if [ -s "$WORK/nopreview-c.png" ] &&
   client_shown=1
 fi
 
-# tag preview: leave tag 1, then hover the tag row on the left
-xdotool key --clearmodifiers super+2 >/dev/null 2>&1 || true
-sleep 0.5
-snap "$WORK/nopreview-t.png" 1280x64+0+0
-tag_shown=0
-if [ -s "$WORK/nopreview-t.png" ] &&
-  ! hover_sweep 20 160 "$WORK/nopreview-t.png"; then
-  tag_shown=1
-fi
-
 want=0
-if grep -qE 'hover_previews[[:space:]]*=[[:space:]]*1' "$ROOT/config.h" 2>/dev/null; then
+if grep -qE '^[[:space:]]*#define[[:space:]]+HOVER_PREVIEWS[[:space:]]+1' "$ROOT/config.h" 2>/dev/null; then
   want=1
 fi
-if [ "$client_shown" = "$want" ] && [ "$tag_shown" = "$want" ]; then
+if [ "$client_shown" = "$want" ]; then
   if [ "$want" = 1 ]; then
-    echo "PASS: previews enabled: client tooltip and tag preview appear"
+    echo "PASS: previews enabled: client tooltip appears"
   else
-    echo "PASS: previews disabled (default): no client tooltip, no tag preview"
+    echo "PASS: previews disabled (default): no client tooltip"
   fi
 else
-  echo "FAIL: previews want=$want, got client=$client_shown tag=$tag_shown"
+  echo "FAIL: previews want=$want, got client=$client_shown"
   exit 1
 fi
 

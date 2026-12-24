@@ -1,7 +1,7 @@
 #!/bin/bash
 # ╔══════════════════════════════════════════════════════════════╗
-# ║            walter-arch-bootstrap                            ║
-# ║            在裸 Arch Linux 上重建完整 dwm 桌面环境           ║
+# ║            walter-dwm-bootstrap                              ║
+# ║            在 Arch Linux 上安装 dwm 与 ~/.dwm 脚本            ║
 # ╚══════════════════════════════════════════════════════════════╝
 #
 # 用法:
@@ -12,32 +12,22 @@
 #   ./install.sh --dry-run    # 预览模式，不实际执行
 #   ./install.sh --help       # 显示帮助
 #
-# 设计原则:
-#   1. 按依赖层次组织 — 先编译依赖，后运行时，最后编译 dwm
-#   2. 每个包都标注消费者 — # → ~/.dwm/tools/wallpaper.sh
-#   3. 幂等 — pacman/paru 原生支持重复安装
-#   4. 失败即停 — set -euo pipefail，哪步错报哪步
-#   5. 先 dialog 后选阶段 — 安装 dialog 后展示 checklist UI
+# 只安装 dwm 自身运行所需的部分：编译依赖、字体、dwm 编译安装、
+# ~/.dwm 脚本与 status ids。Shell/终端/桌面应用/dotfile 由 dotfile 仓库
+# 自己的 install.sh 负责。
 #
-# 依赖层次:
-#   Phase 0  → 前置检查 + paru + dialog + sing-box
-#   Phase 1  → dwm 编译依赖 (X11 libs / imlib2 / fontconfig)
-#   Phase 2  → X11 Server + 图形工具 (xrandr/xdotool/xclip/...)
-#   Phase 3  → 字体 (Noto / Nerd Font / CJK)
-#   Phase 4  → Shell 环境 (zsh + starship + zim)
-#   Phase 5  → 终端与 CLI 工具 (kitty/tmux/jq/fzf/...)
-#   Phase 6  → 桌面组件 (picom/dunst/rofi/锁屏/通知)
-#   Phase 7  → 应用与工具 (音频/媒体/输入法/网络/开发)
-#   Phase 8  → 编译安装 dwm
-#   Phase 9  → 部署配置 (克隆仓库 → dotfile make install)
-#   Phase 10 → 验证 (关键命令可执行性检查)
+# Phase 0 → 前置检查 + paru + dialog
+# Phase 1 → dwm 编译依赖 (X11 libs / imlib2 / fontconfig)
+# Phase 2 → 字体 (Noto / Nerd Font / CJK)
+# Phase 3 → 编译安装 dwm (make clean install)
+# Phase 4 → 部署 ~/.dwm (scripts 仓库) + make install-ids
+# Phase 5 → 验证 (dwm、字体与 ~/.dwm 检查)
 
 set -euo pipefail
 
 # ═══════════════════════════════════════════════════════════
 # 配置 — 如需定制请修改此处
 # ═══════════════════════════════════════════════════════════
-readonly DOTFILE_REPO="https://github.com/BYT0723/dotfile.git"
 readonly DWM_REPO="https://github.com/BYT0723/dwm.git"
 readonly SCRIPTS_REPO="https://github.com/BYT0723/scripts.git"
 readonly CN_MIRROR="https://repo.archlinuxcn.org/\$arch"
@@ -48,6 +38,18 @@ GH_PROXY=""
 
 # ANSI
 readonly R='\033[0;31m' G='\033[0;32m' Y='\033[1;33m' C='\033[0;36m' B='\033[1m' N='\033[0m'
+
+usage() {
+	cat <<'EOF'
+用法:
+  ./install.sh              # 交互式选择安装阶段 (dialog UI)
+  ./install.sh --all        # 全自动安装所有阶段
+  ./install.sh --cn         # 启用国内镜像 (GitHub/archlinuxcn 加速)
+  ./install.sh --all --cn   # 全自动 + 国内镜像
+  ./install.sh --dry-run    # 预览模式，不实际执行
+  ./install.sh --help       # 显示帮助
+EOF
+}
 
 # ═══════════════════════════════════════════════════════════
 # 工具函数
@@ -67,8 +69,16 @@ clone_or_pull() {
 		repo="${GH_PROXY}${repo}"
 	fi
 	if [ -d "$dest/.git" ]; then
-		say "更新: $dest"
-		git -C "$dest" pull --ff-only
+		if $DRY; then
+			echo "  [DRY] git -C $dest pull --ff-only"
+		else
+			say "更新: $dest"
+			git -C "$dest" pull --ff-only
+		fi
+	elif [ -d "$dest" ] && [ -n "$(ls -A "$dest" 2>/dev/null || true)" ]; then
+		die "目录已存在且不是 git 仓库: $dest (请先移走或清空)"
+	elif $DRY; then
+		echo "  [DRY] git clone $repo $dest"
 	else
 		say "克隆: $repo → $dest"
 		git clone "$repo" "$dest"
@@ -93,6 +103,16 @@ aur() {
 	fi
 }
 
+DWM_SRC=""
+resolve_dwm_source() {
+	if [ -f config.mk ] && [ -f dwm.c ] && [ -f config.h ]; then
+		DWM_SRC="$PWD"
+	else
+		DWM_SRC="$WORKDIR/dwm"
+		[ -f "$DWM_SRC/dwm.c" ] || clone_or_pull "$DWM_REPO" "$DWM_SRC"
+	fi
+}
+
 # ═══════════════════════════════════════════════════════════
 # CLI 参数解析
 # ═══════════════════════════════════════════════════════════
@@ -104,7 +124,7 @@ for arg in "$@"; do
 	--dry-run | -n) DRY=true ;;
 	--cn) CN=true ;;
 	--help | -h)
-		sed -n '2,21p' "$0"
+		usage
 		exit 0
 		;;
 	*) die "未知参数: $arg (--all | --dry-run | --cn | --help)" ;;
@@ -126,7 +146,7 @@ phase0() {
 	$DRY || command -v pacman &>/dev/null || die "仅支持 Arch Linux"
 
 	$DRY || sudo -v
-	mkdir -p "$WORKDIR"
+	$DRY || mkdir -p "$WORKDIR"
 
 	# dialog — 提供交互式 checklist UI
 	if ! command -v dialog &>/dev/null && ! $DRY; then
@@ -136,13 +156,17 @@ phase0() {
 
 	# archlinuxcn — 预编译 AUR 包 (paru, nerd-fonts, 等)
 	if ! grep -q '\[archlinuxcn\]' /etc/pacman.conf 2>/dev/null; then
-		say "启用 archlinuxcn 源"
-		$DRY || echo -e "\n[archlinuxcn]\nServer = ${CN_MIRROR}" |
-			sudo tee -a /etc/pacman.conf >/dev/null
+		if $DRY; then
+			echo "  [DRY] 添加 archlinuxcn 源到 /etc/pacman.conf"
+		else
+			say "启用 archlinuxcn 源"
+			echo -e "\n[archlinuxcn]\nServer = ${CN_MIRROR}" |
+				sudo tee -a /etc/pacman.conf >/dev/null
+		fi
 	fi
 	pkg archlinuxcn-keyring
 
-	# paru — AUR helper
+	# paru — AUR helper (字体包需要)
 	if ! command -v paru &>/dev/null; then
 		say "安装 paru (AUR helper)"
 		if $DRY; then
@@ -157,14 +181,6 @@ phase0() {
 			command -v paru &>/dev/null || die "paru 安装失败，请手动安装"
 		fi
 	fi
-
-	# sing-box — 代理工具，提前安装以便后续 GitHub 操作走代理
-	pkg sing-box
-	#   → 包已安装，配置由 Phase 9 dotfile 部署
-	#   → 如需立即使用代理，先手动写入 /etc/sing-box/config.json
-	#     然后: sudo systemctl start sing-box
-	#     再设置: export https_proxy=http://127.0.0.1:1080
-	#   → 或依靠 GH_PROXY 镜像拉取 GitHub 仓库
 }
 
 # ═══════════════════════════════════════════════════════════
@@ -172,47 +188,42 @@ phase0() {
 # ═══════════════════════════════════════════════════════════
 declare -A PHASE_NAMES=(
 	[1]="编译依赖       (dwm 构建所需的 X11/imlib2/fontconfig 库)"
-	[2]="X11 图形基础    (X Server + xrandr/xdotool/xclip 等)"
-	[3]="字体            (Noto/Nerd Font/CJK)"
-	[4]="Shell 环境      (zsh + starship + zim)"
-	[5]="终端与CLI工具   (kitty/alacritty/tmux/jq/fzf/...)"
-	[6]="桌面组件        (picom/dunst/rofi/i3lock/...) "
-	[7]="应用与工具      (音频/媒体/输入法/网络/主题/...)"
-	[8]="编译安装 dwm    (make clean install)"
-	[9]="部署配置        (克隆仓库 → dotfile make install)"
-	[10]="验证           (关键命令可执行性检查)"
+	[2]="字体           (Noto/Nerd Font/CJK)"
+	[3]="编译安装 dwm   (make clean install)"
+	[4]="部署 ~/.dwm    (scripts 仓库 + make install-ids)"
+	[5]="验证           (dwm、字体与 ~/.dwm 检查)"
 )
 
 select_phases() {
 	if $ALL; then
-		PHASES="1 2 3 4 5 6 7 8 9 10"
+		PHASES="1 2 3 4 5"
 		return
 	fi
 
 	if ! command -v dialog &>/dev/null; then
 		warn "dialog 不可用，默认全量安装"
-		PHASES="1 2 3 4 5 6 7 8 9 10"
+		PHASES="1 2 3 4 5"
 		return
 	fi
 
 	# 构建 dialog checklist 参数
 	local args=()
-	for i in {1..10}; do
+	for i in {1..5}; do
 		args+=("$i" "${PHASE_NAMES[$i]}" "on")
 	done
 
 	local choice
 	exec 3>&1
-	choice=$(dialog --title " walter-arch-bootstrap " \
+	choice=$(dialog --title " dwm-bootstrap " \
 		--checklist "SPACE 选择/取消   ENTER 确认\n
-按依赖层次组织的安装阶段，首次安装建议全选\n
+首次安装建议全选；Shell/终端/桌面应用/dotfile 请用 dotfile 仓库的 install.sh\n
 取消(ESC) = 默认全量安装:" \
 		0 0 0 "${args[@]}" 2>&1 1>&3) || true
 	exec 3>&-
 
 	if [ -z "$choice" ]; then
 		say "未选择任何阶段，默认全量安装"
-		PHASES="1 2 3 4 5 6 7 8 9 10"
+		PHASES="1 2 3 4 5"
 	else
 		PHASES=$(echo "$choice" | tr -d '"')
 		say "已选择阶段: $PHASES"
@@ -251,347 +262,66 @@ phase1() {
 }
 
 # ═══════════════════════════════════════════════════════════
-# Phase 2: X11 Server + 图形工具
+# Phase 2: 字体
 # ═══════════════════════════════════════════════════════════
 phase2() {
-	phase "Phase 2: X11 与图形工具"
-
-	# ── X Server ──
-	pkg xorg-server xorg-xinit
-	#   → X11 显示服务 + startx
-
-	# ── 显示器管理 ──
-	pkg xorg-xrandr
-	#   → ~/.dwm/tools/monitor-conf.sh
-	#   → ~/.dwm/tools/wallpaper.sh (get_monitor_info)
-	pkg autorandr
-	#   → ~/.dwm/autostart.sh (显示器布局自动检测)
-
-	# ── 键盘/输入 ──
-	pkg xorg-setxkbmap xorg-xset
-	#   → ~/.dwm/autostart.sh (Caps→Esc, 按键速率)
-	#   → ~/.dwm/tools/keyboard.sh
-
-	# ── 剪贴板/选区 ──
-	pkg xclip
-	#   → ~/.dwm/tools/screenshot.sh (截图到剪贴板)
-	pkg slop
-	#   → ~/.dwm/tools/screencast.sh (区域选择)
-
-	# ── 自动化/锁屏辅助 ──
-	pkg xdotool
-	#   → ~/.dwm/tools/lock.sh (锁屏前操作)
-	#   → ~/.dwm/tools/screenshot.sh (窗口截图)
-	#   → ~/.dwm/tools/theme.sh (主题切换)
-	pkg xautolock xprintidle
-	#   → ~/.dwm/tools/screen.sh (定时锁屏 + 空闲检测)
-
-	# ── Xresources ──
-	pkg xorg-xrdb
-	#   → ~/.Xresources (DWM 动态配色)
-	#   → ~/.dwm/tools/theme.sh (light/dark 切换)
-}
-
-# ═══════════════════════════════════════════════════════════
-# Phase 3: 字体
-# ═══════════════════════════════════════════════════════════
-phase3() {
-	phase "Phase 3: 字体"
+	phase "Phase 2: 字体"
 
 	pkg noto-fonts noto-fonts-cjk noto-fonts-emoji
 	#   → 系统默认无衬线/衬线/等宽字体
 	#   → 中文/日文/韩文 (CJK) 显示
-	#   → GTK 应用 (→ .config/gtk-*/settings.ini)
 	aur noto-fonts-cjk-fontconfig
 	#   → CJK 字体 fontconfig 预设规则
-
 	pkg nerd-fonts-complete
-	#   → dwm 标签栏图标 (config.h Nerd Font icons)
-	#   → waybar 图标 (→ .config/waybar/)
-	#   → kitty/alacritty 终端字体 (→ .config/kitty/kitty.conf)
-	#   → conky 系统监控 (→ .config/conky/)
+	#   → dwm 标签栏/状态栏图标 (config.h Nerd Font icons)
 }
 
 # ═══════════════════════════════════════════════════════════
-# Phase 4: Shell 环境
+# Phase 3: 编译安装 dwm
 # ═══════════════════════════════════════════════════════════
-phase4() {
-	phase "Phase 4: Shell 环境"
+phase3() {
+	phase "Phase 3: 编译安装 dwm"
 
-	pkg zsh
-	#   → 交互式 Shell (→ .zshrc)
-	pkg starship
-	#   → 跨 Shell 提示符 (→ .config/starship.toml)
-}
-
-# ═══════════════════════════════════════════════════════════
-# Phase 5: 终端与 CLI 工具
-# ═══════════════════════════════════════════════════════════
-phase5() {
-	phase "Phase 5: 终端与 CLI 工具"
-
-	# ── 终端模拟器 ──
-	pkg kitty
-	#   → ~/.dwm/dwm-launcher.sh (默认终端)
-	#   → ~/.dwm/dwm-statuscmd.sh (浮动终端)
-	#   → .config/kitty/kitty.conf
-	pkg alacritty
-	#   → 备选终端 (→ .config/alacritty/alacritty.toml)
-
-	# ── 终端复用器 ──
-	pkg tmux
-	#   → 会话管理 (→ .config/tmux/tmux.conf)
-
-	# ── JSON/HTTP/文件传输 ──
-	pkg jq
-	#   → ~/.dwm/tools/wallpaper.sh (配置解析)
-	#   → ~/.dwm/tools/screencast.sh (音频设备检测)
-	#   → ~/.dwm/utils/dwm-status-tools.sh (天气/邮件 API)
-	pkg curl wget rsync
-	#   → ~/.dwm/tools/update-ruleset.sh (规则集下载)
-	#   → ~/.dwm/utils/dwm-status-tools.sh (天气/邮件 API)
-	#   → dotfile Makefile (rsync 配置同步)
-
-	# ── 现代 CLI 替换 (→ .aliases) ──
-	pkg ripgrep fd fzf bat eza zoxide
-	#   → rg  (替代 grep)、fd  (替代 find)
-	#   → fzf (模糊搜索)、bat (替代 cat)
-	#   → eza (替代 ls)、 zoxide (替代 cd)
-	pkg git-delta
-	#   → git diff 语法高亮 (→ .gitconfig)
-}
-
-# ═══════════════════════════════════════════════════════════
-# Phase 6: 桌面组件
-# ═══════════════════════════════════════════════════════════
-phase6() {
-	phase "Phase 6: 桌面组件"
-
-	# ── 合成器 ──
-	pkg picom
-	#   → ~/.dwm/autostart.sh (窗口透明/模糊/圆角)
-	#   → .config/dwm/picom.conf
-
-	# ── 通知 ──
-	pkg dunst libnotify
-	#   → ~/.dwm/autostart.sh (通知守护进程)
-	#   → ~/.dwm/tools/brightness.sh (notify-send)
-	#   → ~/.dwm/tools/volume.sh
-	#   → .config/dunst/dunstrc
-
-	# ── 启动器/菜单 ──
-	pkg rofi rofi-calc
-	#   → ~/.dwm/dwm-launcher.sh (应用启动/电源菜单/模块)
-	#   → ~/.dwm/rofi/ 全部脚本
-	#   → rofi-calc: 计算器插件
-	aur rofi-emoji
-	#   → ~/.dwm/rofi/scripts/emoji.sh (emoji 选择器)
-
-	# ── 锁屏 ──
-	aur i3lock-color
-	#   → ~/.dwm/tools/lock.sh (美化锁屏)
-
-	# ── 硬件控制 ──
-	pkg brightnessctl
-	#   → ~/.dwm/tools/brightness.sh (屏幕亮度)
-	#   → ~/.dwm/dwm-status-print.sh (亮度状态)
-
-	# ── 音频 ──
-	pkg pipewire wireplumber pipewire-audio pipewire-pulse pipewire-alsa
-	#   → 系统音频服务 (替代 PulseAudio)
-	#   → .config/pipewire/  .config/wireplumber/
-	pkg pavucontrol
-	#   → GUI 音量控制
-	pkg alsa-utils
-	#   → ~/.dwm/tools/volume.sh (amixer 音量控制)
-	#   → ~/.dwm/dwm-status-print.sh (音量状态)
-
-	# ── 系统服务 ──
-	pkg networkmanager network-manager-applet
-	#   → ~/.dwm/autostart.sh (nm-applet 托盘)
-	#   → 网络管理
-	pkg bluez bluez-utils
-	#   → 蓝牙支持
-	pkg lxqt-policykit
-	#   → ~/.dwm/autostart.sh (鉴权代理)
-	pkg udiskie
-	#   → ~/.dwm/autostart.sh (USB 自动挂载)
-}
-
-# ═══════════════════════════════════════════════════════════
-# Phase 7: 应用与工具
-# ═══════════════════════════════════════════════════════════
-phase7() {
-	phase "Phase 7: 应用与工具"
-
-	# ── 音频/音乐 ──────────────────────────────────────
-	pkg mpd mpc
-	#   → MPD 音乐播放守护进程 + 命令行控制
-	#   → ~/.dwm/dwm-status-tools.sh (MPD 状态采集)
-	#   → ~/.dwm/rofi/scripts/mpd.sh
-	#   → .config/mpd/mpd.conf
-	aur rmpc
-	#   → MPD TUI 客户端 (→ .config/rmpc/config.ron)
-	aur ncpamixer
-	#   → ~/.dwm/dwm-statuscmd.sh (音量混音器 TUI)
-	aur easyeffects
-	#   → 音频效果器 (EQ/混响/...)
-	#   → .local/share/easyeffects/
-
-	# ── 媒体/壁纸 ──────────────────────────────────────
-	pkg feh mpv ffmpeg yt-dlp
-	#   → feh:   ~/.dwm/tools/wallpaper.sh (图片壁纸)
-	#   → mpv:   ~/.dwm/tools/wallpaper.sh (视频壁纸)
-	#   → ffmpeg:~/.dwm/tools/screencast.sh (屏幕录制)
-	#   → ffprobe: ~/.dwm/tools/wallpaper-render.sh
-	#   → yt-dlp: ~/.dwm/tools/youtube/yt.sh
-	aur xwinwrap-git
-	#   → ~/.dwm/tools/wallpaper-render.sh
-	#     (视频/网页壁纸桌面渲染层)
-	aur archlinux-wallpaper
-	#   → ~/.dwm/tools/lock.sh (锁屏壁纸源)
-
-	# ── 截图 ────────────────────────────────────────────
-	pkg flameshot maim
-	#   → flameshot: GUI 截图 (~/.dwm/tools/screenshot.sh)
-	#   → maim:      CLI 窗口截图
-	pkg nsxiv
-	#   → ~/.dwm/tools/screenshot.sh (截图预览)
-
-	# ── 输入法 ──────────────────────────────────────────
-	pkg fcitx5 fcitx5-chinese-addons fcitx5-configtool
-	#   → ~/.dwm/autostart.sh (fcitx5 启动)
-	#   → .config/fcitx5/ (配置)
-	#   → 中文输入 (拼音)
-	aur fcitx5-rime
-	#   → Rime 输入引擎
-
-	# ── 系统监控 ────────────────────────────────────────
-	pkg conky
-	#   → ~/.dwm/autostart.sh (系统监控小部件)
-	#   → .config/conky/
-	pkg btop
-	#   → ~/.dwm/dwm-statuscmd.sh (CPU 详情 → btop)
-
-	# ── 电池/电量 ───────────────────────────────────────
-	pkg acpi
-	#   → ~/.dwm/dwm-status-print.sh (电池状态)
-
-	# ── 文件管理 ────────────────────────────────────────
-	pkg yazi
-	#   → 终端文件管理器 (→ .config/yazi/)
-	pkg pcmanfm
-	#   → GUI 文件管理器 (→ .config/pcmanfm/)
-
-	# ── 终端应用 ────────────────────────────────────────
-	pkg newsboat
-	#   → RSS 阅读器 (→ .config/newsboat/)
-	#   → ~/.dwm/dwm-status-tools.sh (RSS 未读数)
-	pkg aerc
-	#   → 终端邮件客户端 (→ .config/aerc/)
-	pkg zathura zathura-pdf-mupdf
-	#   → PDF 阅读器 (→ .config/zathura/zathurarc)
-	pkg speedtest-cli
-	#   → ~/.dwm/dwm-statuscmd.sh (网速测试)
-
-	# ── 开发工具 ────────────────────────────────────────
-	pkg github-cli lazygit
-	#   → gh:      GitHub CLI (→ .config/gh/)
-	#   → lazygit: Git TUI (→ .config/lazygit/)
-
-	# ── 主题/外观 (GTK + Qt) ────────────────────────────
-	aur orchis-theme-git
-	#   → GTK 主题 Orchis-Dark
-	#   → .config/gtk-*/settings.ini
-	aur tela-icon-theme-git
-	#   → 图标主题 Tela-manjaro-dark
-	aur bibata-cursor-theme-bin
-	#   → 光标主题 Bibata-Modern-Ice
-	#   → .Xresources (Xcursor.theme)
-	pkg kvantum qt6ct
-	#   → kvantum: Qt 主题引擎
-	#   → .config/Kvantum/  .config/qt6ct/
-	aur kvantum-theme-orchis-git
-	#   → Kvantum Orchis 主题 (Qt 应用统一外观)
-
-	# ── 按键显示 ────────────────────────────────────────
-	pkg screenkey
-	#   → 屏幕按键回显 (→ .config/screenkey.json)
-
-	# ── 显示管理器 (可选) ────────────────────────────────
-	pkg sddm
-	#   → 登录管理器
-	#   → ~/.dwm/tools/sddm.sh (主题管理)
-}
-
-# ═══════════════════════════════════════════════════════════
-# Phase 8: 编译安装 dwm
-# ═══════════════════════════════════════════════════════════
-phase8() {
-	phase "Phase 8: 编译安装 dwm"
-
-	local dwm_src
-	if [ -f "config.mk" ] && [ -f "dwm.c" ] && [ -f "config.h" ]; then
-		# 从 dwm 源码目录执行 install.sh，直接使用本地源码
-		dwm_src="$PWD"
-		say "使用当前目录 dwm 源码: $dwm_src"
+	resolve_dwm_source
+	if [ "$DWM_SRC" = "$PWD" ]; then
+		say "使用当前目录 dwm 源码: $DWM_SRC"
 	else
-		clone_or_pull "$DWM_REPO" "$WORKDIR/dwm"
-		dwm_src="$WORKDIR/dwm"
+		say "使用 dwm 源码: $DWM_SRC"
 	fi
 
 	if $DRY; then
-		echo "  [DRY] make -C $dwm_src clean install"
-		echo "  [DRY] make -C $dwm_src install-ids"
+		echo "  [DRY] make -C $DWM_SRC clean install"
 	else
 		say "编译 dwm..."
-		make -C "$dwm_src" clean install
-		# 状态 id (contrib/status-ids.sh) 是显式 opt-in：make install 本身
-		# 不写 HOME，完整 bootstrap 在这里补上，供状态守护进程读取
-		say "部署 status ids → ~/.dwm/status-ids.sh"
-		make -C "$dwm_src" install-ids
+		make -C "$DWM_SRC" clean install
 		say "dwm 安装完成 → $(command -v dwm)"
 	fi
 }
 
 # ═══════════════════════════════════════════════════════════
-# Phase 9: 部署配置
+# Phase 4: 部署 ~/.dwm 与 status ids
 # ═══════════════════════════════════════════════════════════
-phase9() {
-	phase "Phase 9: 部署配置"
+phase4() {
+	phase "Phase 4: 部署 ~/.dwm 与 status ids"
 
-	# ── dwm 脚本 (~/.dwm/) ──
+	# 先部署 scripts 仓库，再运行 install-ids：后者会写入 ~/.dwm/status-ids.sh，
+	# 反过来会让 git clone 因目标目录非空而失败。
 	clone_or_pull "$SCRIPTS_REPO" "$HOME/.dwm"
 
-	# ── dotfile 配置 ──
-	clone_or_pull "$DOTFILE_REPO" "$WORKDIR/dotfile"
-
+	resolve_dwm_source
 	if $DRY; then
-		echo "  [DRY] make -C $WORKDIR/dotfile install"
-		echo "  [DRY] zimfw install"
+		echo "  [DRY] make -C $DWM_SRC install-ids"
 	else
-		say "部署 dotfile 配置 (rsync → \$HOME)..."
-		make -C "$WORKDIR/dotfile" install
-
-		# Zim 插件
-		if command -v zimfw &>/dev/null; then
-			say "安装/更新 Zim 插件..."
-			zimfw install
-		fi
-
-		# Shell 切换
-		if [ "$SHELL" != "$(command -v zsh)" ]; then
-			say "设置默认 Shell → zsh"
-			chsh -s "$(command -v zsh)"
-		fi
+		say "部署 status ids → ~/.dwm/status-ids.sh"
+		make -C "$DWM_SRC" install-ids
 	fi
 }
 
 # ═══════════════════════════════════════════════════════════
-# Phase 10: 验证
+# Phase 5: 验证
 # ═══════════════════════════════════════════════════════════
-phase10() {
-	phase "Phase 10: 验证"
+phase5() {
+	phase "Phase 5: 验证"
 
 	$DRY && {
 		echo "  [DRY] 跳过验证"
@@ -600,7 +330,7 @@ phase10() {
 
 	local ok=0 fail=0
 
-	check() {
+	check_cmd() {
 		if command -v "$1" &>/dev/null; then
 			printf "  ${G}✓${N} %s\n" "$1"
 			((ok++)) || true
@@ -610,20 +340,21 @@ phase10() {
 		fi
 	}
 
-	check dwm "dwm 未安装 → Phase 8 可能失败"
-	check kitty "→ ~/.dwm/dwm-launcher.sh"
-	check rofi "→ ~/.dwm/dwm-launcher.sh"
-	check picom "→ ~/.dwm/autostart.sh"
-	check dunst "→ ~/.dwm/autostart.sh"
-	check paru "→ AUR helper"
-	check jq "→ 被多个脚本依赖"
-	check feh "→ ~/.dwm/tools/wallpaper.sh"
-	check mpv "→ ~/.dwm/tools/wallpaper.sh"
-	check ffmpeg "→ ~/.dwm/tools/screencast.sh"
-	check fcitx5 "→ ~/.dwm/autostart.sh"
-	check zsh "→ Shell"
-	check starship "→ Shell 提示符"
-	check tmux "→ 终端复用器"
+	check_file() {
+		if [ -f "$1" ]; then
+			printf "  ${G}✓${N} %s\n" "$1"
+			((ok++)) || true
+		else
+			printf "  ${R}✗${N} %-30s %s\n" "$1" "${2:-}"
+			((fail++)) || true
+		fi
+	}
+
+	check_cmd dwm "dwm 未安装 → Phase 3 可能失败"
+	check_cmd paru "→ AUR helper"
+	check_cmd fc-match "→ 字体匹配"
+	check_file "$HOME/.dwm/status-ids.sh" "→ Phase 4 可能失败"
+	check_file "$HOME/.dwm/autostart.sh" "→ scripts 仓库未部署?"
 
 	echo ""
 	echo "  通过: $ok   失败: $fail"
@@ -636,8 +367,8 @@ phase10() {
 main() {
 	echo -e "${B}"
 	echo "  ╔══════════════════════════════════╗"
-	echo "  ║   walter-arch-bootstrap         ║"
-	echo "  ║   裸 Arch → 完整 dwm 桌面环境    ║"
+	echo "  ║   walter-dwm-bootstrap          ║"
+	echo "  ║   Arch → dwm + ~/.dwm 脚本      ║"
 	echo "  ╚══════════════════════════════════╝"
 	echo -e "${N}"
 
@@ -656,7 +387,6 @@ main() {
 	echo "  下一步:"
 	echo "    • 确认 ~/.dwm/autostart.sh 中的启动项"
 	echo "    • startx 启动 dwm"
-	echo "    • 或配置 SDDM: systemctl enable sddm"
 	echo ""
 }
 
