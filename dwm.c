@@ -744,7 +744,6 @@ static Clr **scheme;
 static Display *dpy;
 static Drw *drw;
 static Fnt *fonts_set;
-static Fnt *fonts_highlight_set;
 static Fnt *fonts_stacked_set; /* small companion fontset for stacked rows, NULL on failure */
 static Window toolwin = None; /* hover tooltip window */
 static Drw *tooldrw = NULL;   /* drawing context for the tooltip */
@@ -1187,7 +1186,6 @@ void cleanup(void) {
   }
   XDestroyWindow(dpy, wmcheckwin);
   drw_free(drw);
-  drw_fontset_free(fonts_highlight_set);
   drw_fontset_free(fonts_stacked_set);
   XSync(dpy, False);
   XSetInputFocus(dpy, PointerRoot, RevertToPointerRoot, CurrentTime);
@@ -2303,7 +2301,7 @@ int titlebtnsat(Client *c, int x, int y) {
    title_align (0 = left, 1 = true center of the full strip width,
    2 = right against the button area). */
 void drawtitle(Client *c) {
-  int scm, i, btnw, titlew, bx, lp, tx, txtw, hasicon, iconw, highlight;
+  int scm, i, btnw, titlew, bx, lp, tx, txtw, hasicon, iconw;
   int iiw, iih;
   Picture ipic;
   char text[256];
@@ -2330,9 +2328,6 @@ void drawtitle(Client *c) {
   else /* left (0 and anything unexpected) */
     tx = lpad + iconw;
 
-  highlight = scm == SchemeSel && fonts_highlight_set;
-  if (highlight)
-    drw_setfontset(drw, fonts_highlight_set);
   drw_text(drw, 0, 0, titlew, th, tx, text, 0, 0);
   if (hasicon)
     drw_pic(drw, (int)lpad, (th - iih) / 2, (unsigned int)iiw, (unsigned int)iih, ipic);
@@ -2341,8 +2336,6 @@ void drawtitle(Client *c) {
     lp = MAX((th - (int)drw_fontset_getwidth(drw, title_btns[i])) / 2, 0);
     drw_text(drw, bx, 0, th, th, lp, title_btns[i], 0, 0);
   }
-  if (highlight)
-    drw_setfontset(drw, fonts_set);
   drw_map(drw, c->frame, 0, 0, c->w, th);
 }
 
@@ -3128,7 +3121,7 @@ static void tabhiddot_paint(int cx, int cy, int r) {
 
 /* paint one tab pill of width w at x for client c, and record its slot */
 static void tabpaint(Monitor *m, int x, int w, Client *c) {
-  int scm, highlight, tw, cx;
+  int scm, tw, cx;
   int boxw = drw->fonts->h / 6 + 2;
   char text[256];
 
@@ -3139,10 +3132,6 @@ static void tabpaint(Monitor *m, int x, int w, Client *c) {
   else
     scm = SchemeNorm;
   drw_setscheme(drw, scheme[scm]);
-  highlight = scm == SchemeSel && fonts_highlight_set;
-  if (highlight)
-    drw_setfontset(drw, fonts_highlight_set);
-
   template_expand(tab_text, tab_placeholder, c, text, sizeof(text));
   tw = TEXTW(text) - lrpad;
 
@@ -3182,8 +3171,6 @@ static void tabpaint(Monitor *m, int x, int w, Client *c) {
   // floating marker
   if (c->isfloating)
     drw_rect(drw, x + w - (cap ? pillr : 0) - boxw, (bh - boxw) / 2, boxw, boxw, c->isfixed, 0);
-  if (highlight)
-    drw_setfontset(drw, fonts_set);
 
   addslot(m, x, w, ClkWinTitle, (Arg){.v = c});
 }
@@ -3468,10 +3455,8 @@ static void hovershow(Client *c, int tx) {
   iw = tw - hover_pad * 2;
   hoverellipsize(title, titlebuf, sizeof(titlebuf), iw);
   y = hover_pad;
-  if (fonts_highlight_set)
-    drw_setfontset(tooldrw, fonts_highlight_set);
-  drw_text(tooldrw, hover_pad, y, iw, lh, 0, titlebuf, 0, 0);
   drw_setfontset(tooldrw, fonts_set);
+  drw_text(tooldrw, hover_pad, y, iw, lh, 0, titlebuf, 0, 0);
 
   prevpx = hover_pad;
   prevpy = hover_pad + lh + hover_gap;
@@ -6579,7 +6564,6 @@ static void initfonts(void) {
 
   if (!(fonts_set = drw_fontset_create(drw, fonts, LENGTH(fonts))))
     die("no fonts could be loaded.");
-  fonts_highlight_set = drw_fontset_create(drw, fonts_highlight, LENGTH(fonts_highlight));
   for (i = 0; i < LENGTH(fonts); i++) {
     bar_pixelsize(fonts[i], stacked_fontsize, sbuf[i], sizeof sbuf[i]);
     snames[i] = sbuf[i];
