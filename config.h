@@ -118,7 +118,6 @@ static const Rule rules[] = {
 
     {"qqmusic",             NULL,       NULL,     1 << 7,       1,            -1,          -1},
     {"netease-cloud-music", NULL,       NULL,     1 << 7,       1,            -1,          -1},
-    {"OSD Lyrics",          NULL,       NULL,     1 << 7,       1,            -1,          -1},
 
     {"steam",               NULL,       NULL,     1 << 8,       0,            -1,          -1},
     {"heroic",              NULL,       NULL,     1 << 8,       0,            -1,          -1},
