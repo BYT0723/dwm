@@ -171,9 +171,11 @@ if [ -s "$ROOT/tests/.smoke-bar.png" ] && [ -s "$ROOT/tests/.smoke-bar-icons.png
   fi
 fi
 
-# toggling back must reproduce the first mode pixel for pixel: a tab-sized icon
-# left over from the icon-only mode would linger as a smaller icon in the
-# titled mode, which this catches
+# cycling through the remaining tab modes must reproduce the first mode pixel
+# for pixel: a tab-sized icon left over from an icon-only mode would linger as
+# a smaller icon in a titled mode, which this catches
+xdotool key --clearmodifiers super+shift+b 2>/dev/null || true
+sleep 0.5
 xdotool key --clearmodifiers super+shift+b 2>/dev/null || true
 sleep 0.5
 snap "$ROOT/tests/.smoke-bar-back.png" 1280x40+0+0 300
@@ -181,9 +183,9 @@ snap "$ROOT/tests/.smoke-bar-back.png" 1280x40+0+0 300
 if [ -s "$ROOT/tests/.smoke-bar-back.png" ]; then
   nback=$(ae "$ROOT/tests/.smoke-bar.png" "$ROOT/tests/.smoke-bar-back.png")
   if [ "$nback" = 0 ]; then
-    echo "PASS: toggling twice restores the first mode exactly"
+    echo "PASS: cycling through all tab modes restores the first mode exactly"
   else
-    echo "FAIL: toggling twice did not restore the first mode ($nback px)"
+    echo "FAIL: cycling through all tab modes did not restore the first mode ($nback px)"
     exit 1
   fi
 fi

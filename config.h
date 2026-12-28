@@ -358,15 +358,19 @@ static const unsigned int stacked_fontsize = 12;
    0 = the break is ignored and rows join on one line */
 static const int stacked_rows = 1;
 
-static const unsigned int tab_width    = 16;         /* TabModeIconTitle: pill width in characters */
-static const         char tab_text[]   = "{title}";  /* TabModeIconTitle only; {title}, {class} */
+static const unsigned int tab_width    = 16;         /* TabModeIconTitle: pill width; TabModeIconTitleActive: active pill width, in characters */
+static const         char tab_text[]   = "{title}";  /* TabModeIconTitle and TabModeIconTitleActive; {title}, {class} */
 static const unsigned int tab_icon_gap = 8;          /* TabModeIcons only: space in px between icons in the shared pill */
+static const unsigned int tab_anim_ms  = 140;        /* TabModeIconTitleActive focus transition in ms; 0 = instant */
 
 /* tab rendering mode:
- * TabModeIconTitle: one pill per client, icon + title (tab_text), tab_width wide
- * TabModeIcons:     every icon in a single shared pill, tab_text is ignored
- * Starts in this mode; MODKEY|ShiftMask+b (toggletabmode) flips it at runtime. */
-typedef enum { TabModeIconTitle, TabModeIcons } TabMode;
+ * TabModeIconTitle:       one pill per client, icon + title (tab_text), tab_width wide
+ * TabModeIcons:           every icon in a single shared pill, tab_text is ignored
+ * TabModeIconTitleActive: one pill per client; the focused pill is icon + title
+ *                         (tab_text) at fixed tab_width, the rest icon-only;
+ *                         focus changes animate over tab_anim_ms
+ * Starts in this mode; MODKEY|ShiftMask+b (toggletabmode) cycles the mode at runtime. */
+typedef enum { TabModeIconTitle, TabModeIcons, TabModeIconTitleActive } TabMode;
 static TabMode tab_mode = TabModeIcons;
 
 /* how TabModeIconTitle sizes its pills:
@@ -381,8 +385,9 @@ static const TabSize tab_size = TabFit;
  * TabMarkDot:    a filled dot under it (tab_dot px); hidden clients get a
  *                hollow one instead
  * TabMarkNone:   no icon mark; the pill and the hidden alpha still show state
- * Only TabModeIcons reads this: TabModeIconTitle already marks selection with
- * the pill colour and never strokes the icon or draws a dot. */
+ * Only TabModeIcons reads this: TabModeIconTitle and TabModeIconTitleActive
+ * already mark selection with the pill colour and never stroke the icon or
+ * draw a dot. */
 typedef enum { TabMarkStroke, TabMarkDot, TabMarkNone } TabMark;
 static TabMark tab_mark = TabMarkStroke;
 

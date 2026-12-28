@@ -3,7 +3,7 @@
 
 include config.mk
 
-SRC = barparse.c deskicon.c drw.c dwm.c util.c xsettings.c
+SRC = anim.c barparse.c deskicon.c drw.c dwm.c util.c xsettings.c
 OBJ = ${SRC:.c=.o}
 
 all: dwm
@@ -23,6 +23,9 @@ dwm: ${OBJ}
 status-ids.h contrib/status-ids.sh: status-ids.def tests/gen-status-ids.sh
 	./tests/gen-status-ids.sh
 
+tests/anim_test: tests/anim_test.c anim.c anim.h
+	${CC} -std=c99 -pedantic -Wall -Os -o $@ tests/anim_test.c anim.c
+
 tests/barparse_test: tests/barparse_test.c barparse.c barparse.h status-ids.h
 	${CC} -std=c99 -pedantic -Wall -Os -o $@ tests/barparse_test.c barparse.c
 
@@ -32,7 +35,8 @@ tests/deskicon_test: tests/deskicon_test.c deskicon.c deskicon.h
 tests/xsettings_test: tests/xsettings_test.c xsettings.c xsettings.h
 	${CC} -std=c99 -pedantic -Wall -Os -o $@ tests/xsettings_test.c xsettings.c
 
-test: tests/barparse_test tests/deskicon_test tests/xsettings_test
+test: tests/anim_test tests/barparse_test tests/deskicon_test tests/xsettings_test
+	./tests/anim_test
 	./tests/barparse_test
 	./tests/deskicon_test
 	./tests/xsettings_test
@@ -64,6 +68,7 @@ smoke: dwm
 	./tests/dwm-smoke.sh
 	./tests/icon-fallback-check.sh
 	./tests/tab-icon-stroke-check.sh
+	./tests/tab-active-title-check.sh
 	./tests/check-status-graphics-pill.sh
 	./tests/systray-monitor-check.sh
 	./tests/systray-guards-check.sh
@@ -76,7 +81,7 @@ smoke: dwm
 	./tests/ewmh-state-check.sh
 
 clean:
-	rm -f dwm ${OBJ} status-ids.h contrib/status-ids.sh dwm-${VERSION}.tar.gz tests/barparse_test tests/deskicon_test tests/xsettings_test
+	rm -f dwm ${OBJ} status-ids.h contrib/status-ids.sh dwm-${VERSION}.tar.gz tests/anim_test tests/barparse_test tests/deskicon_test tests/xsettings_test
 
 # The tarball must be self-contained: vanitygaps.c is #included from config.h,
 # not compiled on its own, and tests/gen-status-ids.sh regenerates status-ids.h
@@ -87,7 +92,7 @@ dist: clean
 	rm -rf dwm-${VERSION}; \
 	mkdir -p dwm-${VERSION}/tests; \
 	cp -R LICENSE Makefile README.md config.h config.mk\
-		barparse.h deskicon.h xsettings.h status-ids.def dwm.1 drw.h util.h ${SRC}\
+		anim.h barparse.h deskicon.h xsettings.h status-ids.def dwm.1 drw.h util.h ${SRC}\
 		vanitygaps.c dwm.png transient.c dwm-${VERSION}; \
 	cp tests/gen-status-ids.sh dwm-${VERSION}/tests/; \
 	tar -cf dwm-${VERSION}.tar dwm-${VERSION}; \

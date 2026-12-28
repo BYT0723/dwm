@@ -53,6 +53,7 @@
 
 #include <Imlib2.h>
 
+#include "anim.h"
 #include "barparse.h"
 #include "deskicon.h"
 #include "drw.h"
@@ -322,6 +323,9 @@ struct Monitor {
   int desktop_mode; /* 1 = every client on this monitor is hidden */
   int desktop_alert; /* 1 = an activation was ignored; layout shows [!] */
   int last_mouse_pos[2];
+  Client *tabanim_from; /* outgoing active client during the pill transition */
+  Client *tabanim_seen; /* active client at the last bar update */
+  Anim tabanim;         /* eased progress of the current transition */
   Client *clients;
   Client *sel;
   Client *stack;
@@ -736,6 +740,7 @@ static Systray *systray = NULL;
    clients have finished; see traymanagerarm(). */
 static uint64_t traytimer = 0; /* monotonic ms deadline for the announce, 0 = idle */
 static uint64_t systraytimer = 0; /* delayed relayout after a dock/open, 0 = idle */
+static uint64_t tabanim_next = 0; /* monotonic ms of the next animation frame */
 static void traymanagerarm(void);
 static void traymanagerfire(void);
 
@@ -2128,6 +2133,41 @@ static int drawzone(Monitor *m, const BarItem *items, size_t nitems, int x,
   return x;
 }
 
+static void tabanim_update(Monitor *m, uint64_t now) {
+  if (tab_mode != TabModeIconTitleActive || !tab_anim_ms) {
+    m->tabanim_from = NULL;
+    anim_stop(&m->tabanim);
+    m->tabanim_seen = m->sel;
+    return;
+  }
+  if (m->tabanim_seen != m->sel) {
+    if (m->tabanim_seen && m->sel) {
+      m->tabanim_from = m->tabanim_seen;
+      anim_start(&m->tabanim, now, tab_anim_ms);
+      tabanim_next = now + MIN(ANIM_FRAME_MS, (uint64_t)tab_anim_ms);
+    } else {
+      m->tabanim_from = NULL;
+      anim_stop(&m->tabanim);
+    }
+    m->tabanim_seen = m->sel;
+  }
+  if (m->tabanim_from) {
+    anim_update(&m->tabanim, now);
+    if (!anim_running(&m->tabanim))
+      m->tabanim_from = NULL;
+  } else
+    anim_stop(&m->tabanim);
+}
+
+static int tabanim_active(void) {
+  Monitor *m;
+
+  for (m = mons; m; m = m->next)
+    if (m->showbar && m->tabanim_from)
+      return 1;
+  return 0;
+}
+
 void drawbar(Monitor *m) {
   int leftw, centerw, centerx, rightw, barw, stw = 0, n = 0, rgap = 0;
   BarZones zones;
@@ -2137,6 +2177,7 @@ void drawbar(Monitor *m) {
   if (!m->showbar)
     return;
 
+  tabanim_update(m, hovernow());
   if (tray_show && m == systraytomon(m)) {
     stw = getsystraywidth();
   }
@@ -2823,12 +2864,39 @@ static int tagindex(unsigned int mask) {
   return -1;
 }
 
+/* width of an icon-only inactive pill: a centred icon cell with lpad sides */
+static int tabiconw(Client *c) {
+  int iw, ih;
+
+  tabicon_size(c, &iw, &ih);
+  return 2 * lpad + MAX(iw, MAX(tabiconsize(), 1));
+}
+
+/* width of the active pill: fixed at tab_width characters */
+static int tabactivew(void) {
+  return tab_width * drw_fontset_getwidth(drw, " ") + lrpad;
+}
+
+/* pill width, interpolated from the outgoing selection while a transition runs */
+static int tabcellw(Monitor *m, Client *c) {
+  int w = c == m->sel ? tabactivew() : tabiconw(c);
+  int oldw;
+
+  if (!m->tabanim_from || m->tabanim.pct >= ANIM_SCALE)
+    return w;
+  oldw = c == m->tabanim_from ? tabactivew() : tabiconw(c);
+  return anim_mix(oldw, w, m->tabanim.pct);
+}
+
 /* lay the tab row out inside avail. When cells is non-NULL the per-cell
    geometry is recorded too, so the zone measurement (cells == NULL) and the
    painter always agree: both run this one function. Returns the row width.
    TabModeIconTitle keeps the configured nominal width and levels the row to
    avail when it does not fit; TabModeIcons sizes each cell to its icon and,
-   when the icons do not fit, closes the gaps before dropping trailing ones. */
+   when the icons do not fit, closes the gaps before dropping trailing ones;
+   TabModeIconTitleActive sizes inactive pills to their icon and the focused
+   pill to the fixed tab_width, shrinking pill_gap first, then dropping trailing
+   inactive pills, and finally clamping the active pill to avail. */
 static int tablayout(Monitor *m, int avail, TabCell *cells, int max,
                      int *ncells) {
   int widths[TAB_CELLS];
@@ -2838,6 +2906,62 @@ static int tablayout(Monitor *m, int avail, TabCell *cells, int max,
 
   if (ncells)
     *ncells = 0;
+
+  if (tab_mode == TabModeIconTitleActive) {
+    Client *cl[TAB_CELLS];
+    int total;
+
+    for (c = m->clients; c && n < TAB_CELLS; c = c->next) {
+      if (!ISVISIBLE(c))
+        continue;
+      cl[n] = c;
+      widths[n] = tabcellw(m, c);
+      n++;
+    }
+    if (n <= 0 || avail <= 0)
+      return 0;
+    for (g = (int)pill_gap; ; g--) {
+      total = -g;
+      for (i = 0; i < n; i++)
+        total += widths[i] + g;
+      if (total <= avail || g <= 0)
+        break;
+    }
+    while (total > avail) {
+      for (i = n - 1; i >= 0 && cl[i] == m->sel; i--)
+        ;
+      if (i < 0)
+        break;
+      for (x = i; x < n - 1; x++) {
+        cl[x] = cl[x + 1];
+        widths[x] = widths[x + 1];
+      }
+      n--;
+      total = 0;
+      for (x = 0; x < n; x++)
+        total += widths[x] + g;
+    }
+    if (total > avail) {
+      if (n != 1 || cl[0] != m->sel)
+        return 0;
+      widths[0] = avail;
+      total = avail;
+    }
+    x = 0;
+    for (i = 0; i < n; i++) {
+      if (i)
+        x += g;
+      if (cells && i < max) {
+        cells[i].x = x;
+        cells[i].w = widths[i];
+        cells[i].c = cl[i];
+      }
+      x += widths[i];
+    }
+    if (ncells)
+      *ncells = n;
+    return x;
+  }
 
   if (tab_mode == TabModeIcons) {
     int end[TAB_CELLS];
@@ -3166,21 +3290,69 @@ static void tabhiddot_paint(int cx, int cy, int r) {
   drw_circle_empty(drw, cx, cy, r);
 }
 
+/* 0..ANIM_SCALE blend toward the selected scheme for client c */
+static int tabselmix(Monitor *m, Client *c) {
+  int from, to;
+
+  to = m->sel == c ? ANIM_SCALE : 0;
+  if (tab_mode != TabModeIconTitleActive || !m->tabanim_from ||
+      m->tabanim.pct >= ANIM_SCALE)
+    return to;
+  from = m->tabanim_from == c ? ANIM_SCALE : 0;
+  return anim_mix(from, to, m->tabanim.pct);
+}
+
+static void tabmixclr(Clr *dst, const Clr *a, const Clr *b, int pct) {
+  dst->pixel = anim_mixbyte(a->pixel >> 24, b->pixel >> 24, pct) << 24 |
+               anim_mixbyte(a->pixel >> 16, b->pixel >> 16, pct) << 16 |
+               anim_mixbyte(a->pixel >> 8, b->pixel >> 8, pct) << 8 |
+               anim_mixbyte(a->pixel, b->pixel, pct);
+  dst->color.red = (unsigned short)((a->color.red * (ANIM_SCALE - pct) +
+                                     b->color.red * pct) / ANIM_SCALE);
+  dst->color.green = (unsigned short)((a->color.green * (ANIM_SCALE - pct) +
+                                       b->color.green * pct) / ANIM_SCALE);
+  dst->color.blue = (unsigned short)((a->color.blue * (ANIM_SCALE - pct) +
+                                      b->color.blue * pct) / ANIM_SCALE);
+  dst->color.alpha = (unsigned short)((a->color.alpha * (ANIM_SCALE - pct) +
+                                       b->color.alpha * pct) / ANIM_SCALE);
+}
+
+static Clr *tabpaint_scheme(Client *c, int selw, int *scm) {
+  static Clr blend[3];
+  int base = HIDDEN(c) ? SchemeHid : SchemeNorm;
+
+  if (selw <= 0) {
+    *scm = base;
+    return scheme[base];
+  }
+  if (selw >= ANIM_SCALE) {
+    *scm = SchemeSel;
+    return scheme[SchemeSel];
+  }
+  *scm = base;
+  tabmixclr(&blend[ColFg], &scheme[base][ColFg], &scheme[SchemeSel][ColFg],
+            selw);
+  tabmixclr(&blend[ColBg], &scheme[base][ColBg], &scheme[SchemeSel][ColBg],
+            selw);
+  tabmixclr(&blend[ColBorder], &scheme[SchemeTabIcons][ColBorder],
+            &scheme[SchemeSel][ColBorder], selw);
+  return blend;
+}
+
 /* paint one tab pill of width w at x for client c, and record its slot */
 static void tabpaint(Monitor *m, int x, int w, Client *c) {
-  int scm, tw, cx;
+  int scm, selw, tw = 0, cx;
   int boxw = drw->fonts->h / 6 + 2;
+  int icononly;
   char text[256];
 
-  if (m->sel == c)
-    scm = SchemeSel;
-  else if (HIDDEN(c))
-    scm = SchemeHid;
-  else
-    scm = SchemeNorm;
-  drw_setscheme(drw, scheme[scm]);
-  template_expand(tab_text, tab_placeholder, c, text, sizeof(text));
-  tw = TEXTW(text) - lrpad;
+  selw = tabselmix(m, c);
+  icononly = tab_mode == TabModeIconTitleActive && selw < ANIM_SCALE / 2;
+  drw_setscheme(drw, tabpaint_scheme(c, selw, &scm));
+  if (!icononly) {
+    template_expand(tab_text, tab_placeholder, c, text, sizeof(text));
+    tw = TEXTW(text) - lrpad;
+  }
 
   /* content area: the rounded-cap branch insets it by the cap radius;
      icon+text are centred inside it, minpad is the left stop. Flat draws
@@ -3196,7 +3368,12 @@ static void tabpaint(Monitor *m, int x, int w, Client *c) {
     Picture ic = None;
     unsigned int iw = 0, ih = 0;
 
-    if (tabicon_get(c, scm, &ic, &iw, &ih) &&
+    if (icononly) {
+      drw_rect(drw, cxx, 0, (unsigned int)contentw, bh, 1, 1);
+      if (tabicon_get(c, scm, &ic, &iw, &ih) && iw)
+        drw_pic(drw, cxx + MAX((contentw - (int)iw) / 2, 0),
+                (bh - (int)ih) / 2, iw, ih, ic);
+    } else if (tabicon_get(c, scm, &ic, &iw, &ih) &&
         contentw - minpad >= (int)(iw + ICONSPACING)) {
       cx = MAX(minpad, (contentw - tw - (int)(iw + ICONSPACING)) / 2);
       drw_text(drw, cxx, 0, contentw, bh, cx + iw + ICONSPACING, text, 0, 0);
@@ -3209,15 +3386,16 @@ static void tabpaint(Monitor *m, int x, int w, Client *c) {
       drw_rounded(drw, x + w - pillr, 0, bh, pillr, RoundedRight);
   }
   if (!flatbar) {
-    if (scm == SchemeSel)
+    if (selw > 0)
       drawtabborder(x, w, NULL);
     else
       drawtabborder(x, w, scheme[SchemeTabIcons]);
   }
 
-  // floating marker
+  // floating marker: top-right corner of the pill
   if (c->isfloating)
-    drw_rect(drw, x + w - (cap ? pillr : 0) - boxw, (bh - boxw) / 2, boxw, boxw, c->isfixed, 0);
+    drw_rect(drw, x + w - (cap ? pillr : 0) - boxw, (int)bar_borderpx + 1,
+             boxw, boxw, c->isfixed, 0);
 
   addslot(m, x, w, ClkWinTitle, (Arg){.v = c});
 }
@@ -6043,6 +6221,12 @@ void run(void) {
       {.fd = reloadpipe[0], .events = POLLIN},
     };
     int timeout = -1;
+    uint64_t anow = hovernow();
+
+    if (tabanim_active() && anow >= tabanim_next) {
+      tabanim_next = anow + ANIM_FRAME_MS;
+      drawbars();
+    }
 #if HOVER_PREVIEWS
     if (hoverarm)
       timeout = MAX((int)(hoverstart + hover_delay - hovernow()), 0);
@@ -6057,6 +6241,12 @@ void run(void) {
     if (systraytimer) {
       int64_t rem = (int64_t)(systraytimer - hovernow());
       int t = rem > 0 ? (int)rem : 0;
+      timeout = (timeout < 0) ? t : MIN(timeout, t);
+    }
+    if (tabanim_active()) {
+      uint64_t tnow = hovernow();
+      int64_t rem = tabanim_next > tnow ? (int64_t)(tabanim_next - tnow) : 0;
+      int t = (int)rem;
       timeout = (timeout < 0) ? t : MIN(timeout, t);
     }
     int r = poll(pfd, 2, timeout);
@@ -6084,9 +6274,10 @@ void run(void) {
     }
     if (r == 0) {
 #if HOVER_PREVIEWS
-      if (hoverarm)
-        hoverfire();
-      else
+      if (hoverarm) {
+        if (hovernow() >= hoverstart + hover_delay)
+          hoverfire();
+      } else
         hoverrefresh();
 #endif
       continue;
@@ -7395,19 +7586,30 @@ void togglebar(const Arg *arg, unsigned int event) {
   arrange(selmon);
 }
 
-/* flip the bar's tab rendering between one titled pill per client and a single
-   shared pill of icons. The mode decides the row's layout and the tab icon's
-   own size (TabModeIcons keeps room for the selection dot), so every client's
-   tab-sized icon is rebuilt and every bar is redrawn; the old slot geometry
-   and any open tab tooltip go with it. */
+/* cycle the bar's tab rendering: one titled pill per client, a single shared
+   pill of icons, and one pill per client with only the focused pill titled.
+   The mode decides the row's layout and the tab icon's own size
+   (TabModeIcons keeps room for the selection dot), so every client's tab-sized
+   icon is rebuilt and every bar is redrawn; the old slot geometry and any open
+   tab tooltip go with it. */
 static void toggletabmode(const Arg *arg, unsigned int event) {
   Monitor *m;
   Client *c;
 
-  tab_mode = tab_mode == TabModeIconTitle ? TabModeIcons : TabModeIconTitle;
-  for (m = mons; m; m = m->next)
+  if (tab_mode == TabModeIcons)
+    tab_mode = TabModeIconTitle;
+  else if (tab_mode == TabModeIconTitle)
+    tab_mode = TabModeIconTitleActive;
+  else
+    tab_mode = TabModeIcons;
+  for (m = mons; m; m = m->next) {
+    m->tabanim_from = NULL;
+    m->tabanim_seen = NULL;
+    anim_stop(&m->tabanim);
     for (c = m->clients; c; c = c->next)
       updateicon(c);
+  }
+  tabanim_next = 0;
 #if HOVER_PREVIEWS
   hoverhide();
 #endif
@@ -7642,9 +7844,17 @@ void unfocus(Client *c, int setfocus) {
 }
 
 void unmanage(Client *c, int destroyed) {
-  Monitor *m = c->mon;
+  Monitor *m = c->mon, *tm;
   XWindowChanges wc;
 
+  for (tm = mons; tm; tm = tm->next) {
+    if (tm->tabanim_from == c) {
+      tm->tabanim_from = NULL;
+      anim_stop(&tm->tabanim);
+    }
+    if (tm->tabanim_seen == c)
+      tm->tabanim_seen = NULL;
+  }
   runwindowhook(c, "close");
   detach(c);
   detachstack(c);

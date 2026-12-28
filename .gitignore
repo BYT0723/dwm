@@ -4,6 +4,7 @@ dwm
 *.o
 status-ids.h
 contrib/status-ids.sh
+tests/anim_test
 tests/barparse_test
 tests/deskicon_test
 tests/xsettings_test
