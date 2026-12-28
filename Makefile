@@ -55,7 +55,7 @@ check-x: dwm
 		frame-extents-check fullscreen-titlebar-check moveresize-check \
 		moveresize-window-check moveresize-minsize-check \
 		moveresize-resize-dirs-check tagview-check title-toggle-check \
-		window-type-float-check tags-pill-check \
+		window-type-float-check tags-pill-check tags-pill-anim-check \
 		hover-preview-height-check; do \
 		echo "==> tests/$$t.sh :$$i"; \
 		./tests/$$t.sh ":$$i"; \

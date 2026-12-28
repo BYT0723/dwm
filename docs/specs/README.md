@@ -32,6 +32,7 @@ is missing from this index.
 | [SPEC-tab-icon-stroke-soft.md](SPEC-tab-icon-stroke-soft.md) | implemented | `tab_icon_stroke_mix` blends the halo halfway to the pill background so the 1px outline no longer glares. Now applies to `TabModeIcons` only. |
 | [SPEC-tab-icon-title-no-stroke.md](SPEC-tab-icon-title-no-stroke.md) | implemented | `TabModeIconTitle` marks selection with the pill colour alone; the focused icon is no longer stroked. |
 | [SPEC-tags-pill-dots.md](SPEC-tags-pill-dots.md) | implemented | Compact tags pill: selected tag on the left, status dots on the right; runtime layout selection was later replaced by the compile-time `TAG_PILL_COMPACT` switch (default 1; 0 builds Full pills), and `tests/tags-pill-check.sh` covers both layouts. |
+| [SPEC-tags-pill-anim.md](SPEC-tags-pill-anim.md) | implemented | Compact tag selection dots ease fill/ring colour and radius over `tag_anim_ms` when the selected tagset changes. |
 | [SPEC-tags-pill-empty-dot.md](SPEC-tags-pill-empty-dot.md) | implemented | Empty tags use a tiny solid dot (`tag_empty_dot_radius`) instead of a hollow ring. |
 | [SPEC-tags-pill-showdesktop.md](SPEC-tags-pill-showdesktop.md) | superseded | Press-hold the tags-pill left segment to peek at the desktop; replaced by the click toggle in [SPEC-desktop-toggle.md](SPEC-desktop-toggle.md). |
 | [SPEC-titlebar-config.md](SPEC-titlebar-config.md) | implemented | Titlebar icon/alignment/text/buttons; the knobs were later normalized to `title_show_icon`, `title_text`, `title_align`, `title_btns`. |

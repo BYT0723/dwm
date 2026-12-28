@@ -152,7 +152,7 @@ All user configuration lives in `config.h`, grouped by area and named
   Button1/Button4/Button5 bindings live in `buttons[]`. Membership is
   compile-time config: a newly installed tray app folds until its class is
   added to `tray_inline`.
-- **Pills/tabs/titlebar**: `pill_radius`, `pill_gap`, `tab_width`, `tab_anim_ms`, `tab_mode` (`TabModeIcons`
+- **Pills/tabs/titlebar**: `pill_radius`, `pill_gap`, `tab_width`, `tab_anim_ms`, `tag_anim_ms`, `tab_mode` (`TabModeIcons`
   default; `TabModeIconTitle`, `TabModeIconTitleActive`), `tab_size`, `title_*`
   (show/icon/align/text/buttons).
 - **Tags/rules/layouts**: `tags[]` (count only), `tag_text`, per-class `rules[]`,

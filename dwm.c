@@ -326,6 +326,9 @@ struct Monitor {
   Client *tabanim_from; /* outgoing active client during the pill transition */
   Client *tabanim_seen; /* active client at the last bar update */
   Anim tabanim;         /* eased progress of the current transition */
+  unsigned int taganim_from; /* selected tag mask at the start of the transition */
+  unsigned int taganim_seen; /* selected tag mask at the last bar update */
+  Anim taganim;              /* eased progress of the current tag transition */
   Client *clients;
   Client *sel;
   Client *stack;
@@ -400,6 +403,7 @@ static void tabicon_size(Client *c, int *w, int *h);
 static int tabicon_get(Client *c, int scm, Picture *pic, unsigned int *w,
                        unsigned int *h);
 static void tabseldot_paint(int scm, int cx, int cy, int r);
+static void clrmix(Clr *dst, const Clr *a, const Clr *b, int pct);
 static void drawdisc(int x, int y, int d);
 static uint32_t prealpha(uint32_t p, uint32_t custom_alpha);
 static void iconscale(uint32_t w, uint32_t h, uint32_t target, uint32_t *cw,
@@ -740,7 +744,7 @@ static Systray *systray = NULL;
    clients have finished; see traymanagerarm(). */
 static uint64_t traytimer = 0; /* monotonic ms deadline for the announce, 0 = idle */
 static uint64_t systraytimer = 0; /* delayed relayout after a dock/open, 0 = idle */
-static uint64_t tabanim_next = 0; /* monotonic ms of the next animation frame */
+static uint64_t baranim_next = 0; /* monotonic ms of the next animation frame */
 static void traymanagerarm(void);
 static void traymanagerfire(void);
 
@@ -772,8 +776,11 @@ static int tagdotr(void);
 static int tagseldotr(void);
 static int tagdotswidth(void);
 static int tagleftw(void);
-static void tagbgdot_paint(int scm, int cx, int cy, int r);
-static void tagurgdot_paint(int fscm, int rscm, int cx, int cy, int r);
+static void tagdot_state(int sel, int occ, int urg, Clr *fill, Clr *ring,
+                         int *r);
+static void tagdot_paint(Clr fill, Clr ring, int cx, int cy, int r);
+static void taganim_update(Monitor *m, uint64_t now);
+static int taganim_active(void);
 static int drawtagscompact(Monitor *m, int x, int occ, int urg, int first,
                            int last);
 static const char *tagcombo_placeholder(const char *f, size_t *plen, void *ctx);
@@ -1782,25 +1789,46 @@ static void dotfill_paint(int scm, Clr fill, int cx, int cy, int r) {
 }
 
 #if TAG_PILL_COMPACT
-/* a filled dot in the scheme's background colour, e.g. SEL blue on a NORM
-   dot-zone background; the bg-fill counterpart of tabseldot_paint */
-static void tagbgdot_paint(int scm, int cx, int cy, int r) {
-  dotfill_paint(scm, scheme[scm][ColBg], cx, cy, r);
-}
-
-/* an urgent dot: solid fill in fscm's background with a 1px ring in rscm's
-   foreground, distinct from every plain state on a dark dot-zone background */
-static void tagurgdot_paint(int fscm, int rscm, int cx, int cy, int r) {
-  if (r <= 0)
-    return;
-  tagbgdot_paint(fscm, cx, cy, r);
-  drw_setscheme(drw, scheme[rscm]);
-  drw_circle_empty(drw, cx, cy, r);
-}
-
 /* empty-dot radius, 0 means draw nothing; clamped like tagdotr */
 static int tagemptydotr(void) {
   return MAX(0, MIN((int)tag_empty_dot_radius, bh / 2 - 1));
+}
+
+/* the fill, ring and radius of one Compact tag dot in its settled state:
+   selected = SEL blue big dot, urgent = SEL blue dot with a NORM fg ring,
+   occupied = NORM fg dot, empty = tiny NORM fg dot. ring equals fill when
+   the state has no ring, so the painter can skip drawing it */
+static void tagdot_state(int sel, int occ, int urg, Clr *fill, Clr *ring,
+                         int *r) {
+  if (sel) {
+    *fill = scheme[SchemeTagSel][ColBg];
+    *ring = *fill;
+    *r = tagseldotr();
+  } else if (urg) {
+    *fill = scheme[SchemeTagSel][ColBg];
+    *ring = scheme[SchemeTagNorm][ColFg];
+    *r = tagdotr();
+  } else {
+    *fill = scheme[SchemeTagNorm][ColFg];
+    *ring = *fill;
+    *r = occ ? tagdotr() : tagemptydotr();
+  }
+}
+
+/* paint one tag dot with an explicit fill and ring, so the transition can
+   blend both colours and the radius between the old and new states */
+static void tagdot_paint(Clr fill, Clr ring, int cx, int cy, int r) {
+  Clr *work = scheme[LENGTH(colors)];
+
+  if (r <= 0)
+    return;
+  drw_setscheme(drw, work);
+  work[ColBg] = fill;
+  work[ColFg] = ring;
+  drawdisc(cx - r, cy - r, 2 * r);
+  if (ring.pixel != fill.pixel)
+    drw_circle_empty(drw, cx, cy, r);
+  drw_setscheme(drw, scheme[SchemeTagNorm]);
 }
 
 /* the Compact tags pill from x on: the selected tag's [icon name] on the left
@@ -1812,6 +1840,8 @@ static int tagemptydotr(void) {
    the way drawlayout() does. Returns the new x. */
 static int drawtagscompact(Monitor *m, int x, int occ, int urg, int first, int last) {
   unsigned int selmask = m->tagset[m->seltags];
+  unsigned int oldmask = m->taganim_from ? m->taganim_from : selmask;
+  int pct = m->taganim_from ? m->taganim.pct : ANIM_SCALE;
   int gx = x, n = (int)LENGTH(tags), r = tagdotr(), d = 2 * r;
   int gap = (int)tag_dot_gap, pitch = d + gap;
   int zone = tagdotswidth(), zw = zone - (last ? pillr : 0);
@@ -1859,14 +1889,24 @@ static int drawtagscompact(Monitor *m, int x, int occ, int urg, int first, int l
     int x1 = (i == n - 1) ? dx + zw + (last ? pillr : 0)
                           : dx + lpad + (i + 1) * pitch - gap / 2;
 
-    if (selmask & 1 << i)
-      tagbgdot_paint(SchemeTagSel, cx, cy, tagseldotr());
-    else if (urg & 1 << i)
-      tagurgdot_paint(SchemeTagSel, SchemeTagNorm, cx, cy, r);
-    else if (occ & 1 << i)
-      tabseldot_paint(SchemeTagNorm, cx, cy, r);
-    else
-      tabseldot_paint(SchemeTagNorm, cx, cy, tagemptydotr());
+    {
+      int bit = 1 << i, oldsel = oldmask & bit, newsel = selmask & bit;
+      Clr fill, ring;
+      int dotr;
+
+      if (oldsel != newsel && pct < ANIM_SCALE) {
+        Clr f0, f1, r0, r1;
+        int r0i, r1i;
+
+        tagdot_state(oldsel != 0, occ & bit, urg & bit, &f0, &r0, &r0i);
+        tagdot_state(newsel != 0, occ & bit, urg & bit, &f1, &r1, &r1i);
+        clrmix(&fill, &f0, &f1, pct);
+        clrmix(&ring, &r0, &r1, pct);
+        dotr = anim_mix(r0i, r1i, pct);
+      } else
+        tagdot_state(newsel != 0, occ & bit, urg & bit, &fill, &ring, &dotr);
+      tagdot_paint(fill, ring, cx, cy, dotr);
+    }
     addslot(m, x0, x1 - x0, ClkTagBar, (Arg){.ui = 1 << i});
   }
   /* the pill tail is the NORM dot zone, so the right cap drawbarpill appends
@@ -2144,7 +2184,7 @@ static void tabanim_update(Monitor *m, uint64_t now) {
     if (m->tabanim_seen && m->sel) {
       m->tabanim_from = m->tabanim_seen;
       anim_start(&m->tabanim, now, tab_anim_ms);
-      tabanim_next = now + MIN(ANIM_FRAME_MS, (uint64_t)tab_anim_ms);
+      baranim_next = now + MIN(ANIM_FRAME_MS, (uint64_t)tab_anim_ms);
     } else {
       m->tabanim_from = NULL;
       anim_stop(&m->tabanim);
@@ -2168,6 +2208,53 @@ static int tabanim_active(void) {
   return 0;
 }
 
+#if TAG_PILL_COMPACT
+static void taganim_update(Monitor *m, uint64_t now) {
+  unsigned int mask = m->tagset[m->seltags];
+
+  if (!tag_anim_ms) {
+    m->taganim_from = 0;
+    anim_stop(&m->taganim);
+    m->taganim_seen = mask;
+    return;
+  }
+  if (m->taganim_seen != mask) {
+    if (m->taganim_seen && mask) {
+      m->taganim_from = m->taganim_seen;
+      anim_start(&m->taganim, now, tag_anim_ms);
+      baranim_next = now + MIN(ANIM_FRAME_MS, (uint64_t)tag_anim_ms);
+    } else {
+      m->taganim_from = 0;
+      anim_stop(&m->taganim);
+    }
+    m->taganim_seen = mask;
+  }
+  if (m->taganim_from) {
+    anim_update(&m->taganim, now);
+    if (!anim_running(&m->taganim))
+      m->taganim_from = 0;
+  } else
+    anim_stop(&m->taganim);
+}
+
+static int taganim_active(void) {
+  Monitor *m;
+
+  for (m = mons; m; m = m->next)
+    if (m->showbar && m->taganim_from)
+      return 1;
+  return 0;
+}
+#endif
+
+static int baranim_active(void) {
+#if TAG_PILL_COMPACT
+  if (taganim_active())
+    return 1;
+#endif
+  return tabanim_active();
+}
+
 void drawbar(Monitor *m) {
   int leftw, centerw, centerx, rightw, barw, stw = 0, n = 0, rgap = 0;
   BarZones zones;
@@ -2177,7 +2264,14 @@ void drawbar(Monitor *m) {
   if (!m->showbar)
     return;
 
-  tabanim_update(m, hovernow());
+  {
+    uint64_t now = hovernow();
+
+    tabanim_update(m, now);
+#if TAG_PILL_COMPACT
+    taganim_update(m, now);
+#endif
+  }
   if (tray_show && m == systraytomon(m)) {
     stw = getsystraywidth();
   }
@@ -3302,7 +3396,7 @@ static int tabselmix(Monitor *m, Client *c) {
   return anim_mix(from, to, m->tabanim.pct);
 }
 
-static void tabmixclr(Clr *dst, const Clr *a, const Clr *b, int pct) {
+static void clrmix(Clr *dst, const Clr *a, const Clr *b, int pct) {
   dst->pixel = anim_mixbyte(a->pixel >> 24, b->pixel >> 24, pct) << 24 |
                anim_mixbyte(a->pixel >> 16, b->pixel >> 16, pct) << 16 |
                anim_mixbyte(a->pixel >> 8, b->pixel >> 8, pct) << 8 |
@@ -3330,12 +3424,12 @@ static Clr *tabpaint_scheme(Client *c, int selw, int *scm) {
     return scheme[SchemeSel];
   }
   *scm = base;
-  tabmixclr(&blend[ColFg], &scheme[base][ColFg], &scheme[SchemeSel][ColFg],
-            selw);
-  tabmixclr(&blend[ColBg], &scheme[base][ColBg], &scheme[SchemeSel][ColBg],
-            selw);
-  tabmixclr(&blend[ColBorder], &scheme[SchemeTabIcons][ColBorder],
-            &scheme[SchemeSel][ColBorder], selw);
+  clrmix(&blend[ColFg], &scheme[base][ColFg], &scheme[SchemeSel][ColFg],
+         selw);
+  clrmix(&blend[ColBg], &scheme[base][ColBg], &scheme[SchemeSel][ColBg],
+         selw);
+  clrmix(&blend[ColBorder], &scheme[SchemeTabIcons][ColBorder],
+         &scheme[SchemeSel][ColBorder], selw);
   return blend;
 }
 
@@ -6223,8 +6317,8 @@ void run(void) {
     int timeout = -1;
     uint64_t anow = hovernow();
 
-    if (tabanim_active() && anow >= tabanim_next) {
-      tabanim_next = anow + ANIM_FRAME_MS;
+    if (baranim_active() && anow >= baranim_next) {
+      baranim_next = anow + ANIM_FRAME_MS;
       drawbars();
     }
 #if HOVER_PREVIEWS
@@ -6243,9 +6337,9 @@ void run(void) {
       int t = rem > 0 ? (int)rem : 0;
       timeout = (timeout < 0) ? t : MIN(timeout, t);
     }
-    if (tabanim_active()) {
+    if (baranim_active()) {
       uint64_t tnow = hovernow();
-      int64_t rem = tabanim_next > tnow ? (int64_t)(tabanim_next - tnow) : 0;
+      int64_t rem = baranim_next > tnow ? (int64_t)(baranim_next - tnow) : 0;
       int t = (int)rem;
       timeout = (timeout < 0) ? t : MIN(timeout, t);
     }
@@ -7609,7 +7703,7 @@ static void toggletabmode(const Arg *arg, unsigned int event) {
     for (c = m->clients; c; c = c->next)
       updateicon(c);
   }
-  tabanim_next = 0;
+  baranim_next = 0;
 #if HOVER_PREVIEWS
   hoverhide();
 #endif

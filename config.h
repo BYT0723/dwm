@@ -347,6 +347,7 @@ static const unsigned int tag_sel_dot_radius = 6;  /* selected dot, centred in t
 static const unsigned int tag_dot_gap    = 8;
 /* Compact empty dot: tiny filled dot in SchemeTagNorm fg, 0 = draw nothing (keep spacing) */
 static const unsigned int tag_empty_dot_radius = 1;
+static const unsigned int tag_anim_ms    = 80; /* Compact tag selection transition in ms; 0 = instant */
 #endif
 
 /* stacked status rows: point size of the half-height rows, derived from
