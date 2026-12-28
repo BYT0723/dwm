@@ -3400,11 +3400,14 @@ static void hoverellipsize(const char *src, char *buf, size_t bufsz, int maxw) {
 }
 
 #if HOVER_PREVIEWS
-/* scale factor fitting a sw x sh region into the preview area: at most
-   hover_preview_w wide, at most 1:1, and never beyond the monitor width or
-   height minus hover_pad */
+/* scale factor fitting a sw x sh region into the preview area: inside a
+   hover_preview_w-wide box with the monitor's aspect ratio, at most 1:1,
+   and never beyond the monitor width or height minus hover_pad */
 static double previewscale(Monitor *m, int sw, int sh) {
   double scale = MIN((double)hover_preview_w / MAX(sw, 1), 1.0);
+  double maxh = (double)hover_preview_w * MAX(m->mh, 1) / MAX(m->mw, 1);
+
+  scale = MIN(scale, maxh / MAX(sh, 1));
   scale = MIN(scale, (double)(m->mw - (int)hover_pad * 2) / MAX(sw, 1));
   return MIN(scale, (double)(m->mh - (int)hover_pad * 2) / MAX(sh, 1));
 }
@@ -3446,8 +3449,8 @@ static void hovershow(Client *c, int tx) {
 
   /* preview area: the same scale for visible and hidden clients, so the
      tooltip is the same size either way; a hidden client shows the snapshot
-     cached at hide time. Scale by width so the preview stays at most
-     hover_preview_w wide and never exceeds the monitor.
+     cached at hide time. Fit into a hover_preview_w-wide box shaped like
+     the monitor and never exceed it.
      Size from the sampled client contents, not the frame: hoverpreview
      samples c->win (below the titlebar), so sizing from c->w/h would
      stretch the image whenever a titlebar is shown (e.g. Firefox with

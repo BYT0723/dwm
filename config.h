@@ -418,7 +418,7 @@ static const         char *title_btns[]   = { "", "", "" }; /* titlebar
 #define HOVER_PREVIEWS 1
 #if HOVER_PREVIEWS
 static const unsigned int hover_delay            = 500;  /* ms of resting on a tab before the tooltip appears */
-static const unsigned int hover_preview_w        = 720;  /* max live preview width; height scales by aspect */
+static const unsigned int hover_preview_w        = 720;  /* max live preview width; height follows the monitor aspect */
 static const unsigned int hover_preview_refresh  = 300;  /* ms between live preview refreshes */
 static const unsigned int hover_pad              = 6;    /* tooltip content padding from the border */
 static const unsigned int hover_gap              = 4;    /* gap between the preview and the title */
