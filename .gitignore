@@ -2,6 +2,7 @@ dwm
 *.orig
 *.rej
 *.o
+*.d
 status-ids.h
 contrib/status-ids.sh
 tests/anim_test
