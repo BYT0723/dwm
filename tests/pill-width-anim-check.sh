@@ -51,6 +51,10 @@ convert -size 64x64 xc:'#00ff00' "$WORK/green.png" 2>/dev/null ||
   { echo "FAIL: could not create the green test icon" >&2; exit 1; }
 convert -size 64x64 xc:'#ff0000' "$WORK/red.png" 2>/dev/null ||
   { echo "FAIL: could not create the red test icon" >&2; exit 1; }
+convert -size 64x64 xc:'#0000ff' "$WORK/blue.png" 2>/dev/null ||
+  { echo "FAIL: could not create the blue test icon" >&2; exit 1; }
+convert -size 64x64 xc:'#ffff00' "$WORK/yellow.png" 2>/dev/null ||
+  { echo "FAIL: could not create the yellow test icon" >&2; exit 1; }
 mkdir -p "$XDG_DATA_HOME/applications"
 cat >"$XDG_DATA_HOME/applications/alpha.desktop" <<EOF
 [Desktop Entry]
@@ -63,6 +67,18 @@ cat >"$XDG_DATA_HOME/applications/beta.desktop" <<EOF
 Name=beta
 Type=Application
 Icon=$WORK/red.png
+EOF
+cat >"$XDG_DATA_HOME/applications/gamma.desktop" <<EOF
+[Desktop Entry]
+Name=gamma
+Type=Application
+Icon=$WORK/blue.png
+EOF
+cat >"$XDG_DATA_HOME/applications/delta.desktop" <<EOF
+[Desktop Entry]
+Name=delta
+Type=Application
+Icon=$WORK/yellow.png
 EOF
 
 if command -v xterm >/dev/null 2>&1; then
@@ -110,6 +126,8 @@ boxw() { echo "${1%%x*}"; }
 boxx() { box_r=${1#*x}; box_r=${box_r#*+}; echo "${box_r%%+*}"; }
 green='(g>0.85 && r<0.2 && b<0.2) ? 1 : 0'
 red='(r>0.85 && g<0.2 && b<0.2) ? 1 : 0'
+blue='(b>0.85 && r<0.2 && g<0.2) ? 1 : 0'
+yellow='(r>0.85 && g>0.85 && b<0.2) ? 1 : 0'
 cyan='(r<0.25 && g>0.55 && g<0.75 && b>0.5 && b<0.7) ? 1 : 0'
 
 iconx() {
@@ -236,3 +254,124 @@ iconx "$WORK/tag-on.png" "$green" >/dev/null ||
   { echo "FAIL: tab icon did not snap back after switching tag" >&2; exit 1; }
 echo "ok: tag switch snaps tab row"
 echo "ok: pill width animation (icon x $init -> $mid -> $final)"
+
+# Killing the selected leftmost tab must keep the next icon at its old
+# position while the closing tail shrinks; it must not jump into the
+# selected slot and leave the shrinking tail to its right. Three clients are
+# needed to expose the order bug; two clients happen to sort correctly.
+if [ "$term" = xterm ]; then
+  xterm -class gamma -name gamma -T gamma -geometry 40x10+600+120 \
+    -e sleep 600 >/dev/null 2>&1 &
+  gamma_pid=$!
+  xterm -class delta -name delta -T delta -geometry 40x10+900+120 \
+    -e sleep 600 >/dev/null 2>&1 &
+  delta_pid=$!
+else
+  st -c gamma -n gamma -T gamma -g 40x10+600+120 -e sleep 600 \
+    >/dev/null 2>&1 &
+  gamma_pid=$!
+  st -c delta -n delta -T delta -g 40x10+900+120 -e sleep 600 \
+    >/dev/null 2>&1 &
+  delta_pid=$!
+fi
+t_wait_win gamma 30 0.1 >/dev/null ||
+  { echo "FAIL: gamma $term never appeared" >&2; exit 1; }
+t_wait_win delta 30 0.1 >/dev/null ||
+  { echo "FAIL: delta $term never appeared" >&2; exit 1; }
+pick_tabs() {
+  pt_g=$(iconx "$1" "$green") || return 1
+  pt_b=$(iconx "$1" "$blue") || return 1
+  pt_y=$(iconx "$1" "$yellow") || return 1
+  left_color=green
+  left=$pt_g
+  survivor_color=blue
+  survivor=$pt_b
+  if [ "$pt_b" -lt "$left" ]; then
+    left_color=blue
+    left=$pt_b
+    survivor_color=green
+    survivor=$pt_g
+  fi
+  if [ "$pt_y" -lt "$left" ]; then
+    survivor_color=$left_color
+    survivor=$left
+    left_color=yellow
+    left=$pt_y
+  elif [ "$pt_y" -lt "$survivor" ]; then
+    survivor_color=yellow
+    survivor=$pt_y
+  fi
+  case "$left_color" in
+    green) left_pid=$alpha_pid ;;
+    blue) left_pid=$gamma_pid ;;
+    yellow) left_pid=$delta_pid ;;
+  esac
+  case "$survivor_color" in
+    green) survivor_fx=$green ;;
+    blue) survivor_fx=$blue ;;
+    yellow) survivor_fx=$yellow ;;
+  esac
+}
+i=0
+while [ "$i" -lt 2 ]; do
+  xdotool key --clearmodifiers super+shift+b 2>/dev/null || true
+  sleep 0.4
+  i=$((i + 1))
+done
+sleep 3.2
+snap "$WORK/kill-initial.png"
+[ -s "$WORK/kill-initial.png" ] ||
+  { echo "FAIL: could not capture the active tab row" >&2; exit 1; }
+pick_tabs "$WORK/kill-initial.png" ||
+  { echo "FAIL: tab icons missing before kill" >&2; exit 1; }
+selb=$(bbox "$WORK/kill-initial.png" "$cyan")
+case "$selb" in
+  ''|*x0+*|0x*) echo "FAIL: selected active pill not found before kill" >&2; exit 1 ;;
+esac
+selx=$(boxx "$selb")
+selw=$(boxw "$selb")
+if [ "$left" -lt "$selx" ] || [ "$left" -ge $((selx + selw)) ]; then
+  xdotool mousemove --sync "$left" $((barh / 2)) click 1 2>/dev/null || true
+  sleep 3.2
+  snap "$WORK/kill-selected.png"
+  [ -s "$WORK/kill-selected.png" ] ||
+    { echo "FAIL: could not capture the selected tab" >&2; exit 1; }
+  pick_tabs "$WORK/kill-selected.png" ||
+    { echo "FAIL: tab icons missing after selecting" >&2; exit 1; }
+  selb=$(bbox "$WORK/kill-selected.png" "$cyan")
+  case "$selb" in
+    ''|*x0+*|0x*) echo "FAIL: selected active pill not found" >&2; exit 1 ;;
+  esac
+  selx=$(boxx "$selb")
+  selw=$(boxw "$selb")
+  if [ "$left" -lt "$selx" ] || [ "$left" -ge $((selx + selw)) ]; then
+    echo "FAIL: could not select the leftmost tab" >&2
+    exit 1
+  fi
+fi
+kill "$left_pid" 2>/dev/null || true
+sleep 0.4
+snap "$WORK/kill-early.png"
+[ -s "$WORK/kill-early.png" ] ||
+  { echo "FAIL: could not capture early kill frame" >&2; exit 1; }
+early=$(iconx "$WORK/kill-early.png" "$survivor_fx") ||
+  { echo "FAIL: next tab icon missing after kill" >&2; exit 1; }
+delta=$((early - survivor))
+[ "$delta" -lt 0 ] && delta=$((-delta))
+if [ "$delta" -gt 60 ]; then
+  echo "FAIL: next tab jumped into killed slot (was $survivor, now $early)" >&2
+  exit 1
+fi
+sleep 3.0
+snap "$WORK/kill-final.png"
+[ -s "$WORK/kill-final.png" ] ||
+  { echo "FAIL: could not capture settled kill frame" >&2; exit 1; }
+final=$(iconx "$WORK/kill-final.png" "$survivor_fx") ||
+  { echo "FAIL: surviving tab icon missing in settled frame" >&2; exit 1; }
+moved=$((survivor - final))
+[ "$moved" -lt 0 ] && moved=$((-moved))
+if [ "$moved" -lt 25 ]; then
+  echo "FAIL: next tab did not slide into freed space (was $survivor, now $final)" >&2
+  exit 1
+fi
+echo "ok: killing selected tab keeps next icon in place (x $survivor -> $early -> $final)"

@@ -3412,20 +3412,17 @@ static int tablayout(Monitor *m, int avail, TabCell *cells, int max,
       }
     }
     for (i = 1; i < ne; i++) {
+      TabEnt tmp = ents[i];
       int k = i;
+
       while (k > 0 &&
-             (ents[k - 1].order > ents[k].order ||
-              (ents[k - 1].order == ents[k].order &&
-               ents[k - 1].ghost < ents[k].ghost))) {
+             (ents[k - 1].order > tmp.order ||
+              (ents[k - 1].order == tmp.order &&
+               ents[k - 1].ghost < tmp.ghost))) {
+        ents[k] = ents[k - 1];
         k--;
       }
-      if (k != i) {
-        TabEnt tmp = ents[i];
-
-        for (j = i; j > k; j--)
-          ents[j] = ents[j - 1];
-        ents[k] = tmp;
-      }
+      ents[k] = tmp;
     }
     x = tab_mode == TabModeIcons ? lpad : 0;
     any = 0;
