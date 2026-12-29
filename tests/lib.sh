@@ -68,7 +68,7 @@ t_start_xvfb() {
     t_crtcs="-crtcs 1@${t_screen%x*}"
   fi
   # shellcheck disable=SC2086
-  Xvfb "$DISPLAY" ${T_XVFB_ARGS:-} $t_crtcs -screen 0 "$t_screen" \
+  Xvfb "$DISPLAY" ${T_XVFB_ARGS:-} -screen 0 "$t_screen" $t_crtcs \
     >"$WORK/xvfb.log" 2>&1 &
   XPID=$!
 
