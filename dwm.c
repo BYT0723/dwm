@@ -341,7 +341,7 @@ struct Monitor {
   unsigned int taganim_seen; /* selected tag mask at the last bar update */
   Anim taganim;              /* eased progress of the current tag transition */
   PillRec pills[PILL_RECS];
-  int pill_frame, pill_snap;
+  int pill_frame, pill_snap, status_shown, status_snap;
   uint64_t pill_now;
   Client *clients;
   Client *sel;
@@ -1682,8 +1682,14 @@ static PillRec *pillrec_find(Monitor *m, int kind, const void *ptr, int sub) {
   return NULL;
 }
 
+static int pillrec_isstatus(const PillRec *r) {
+  return r->kind == PW_STATUS ||
+         (r->kind == PW_RUN && ((const BarItem *)r->ptr)->mod == BarStatus);
+}
+
 static PillRec *pillrec_update(Monitor *m, PillRec *r, int w, int gap) {
-  int ms = m->pill_snap ? 0 : pillms();
+  int snap = m->pill_snap || (m->status_snap && pillrec_isstatus(r));
+  int ms = snap ? 0 : pillms();
 
   r->seen = m->pill_frame;
   pillw_set(&r->pw, w, gap, m->pill_now, (unsigned int)ms,
@@ -2451,6 +2457,11 @@ void drawbar(Monitor *m) {
   if (!m->showbar)
     return;
 
+  /* status moves to the newly selected monitor with its width unchanged: snap
+     it instead of animating it in from zero */
+  m->status_snap = m == selmon && !m->status_shown;
+  m->status_shown = m == selmon;
+
   {
     uint64_t now = hovernow();
 
@@ -2526,6 +2537,7 @@ void drawbar(Monitor *m) {
       if (m->pills[i].used && m->pills[i].seen != m->pill_frame)
         m->pills[i].used = 0;
     m->pill_snap = 0;
+    m->status_snap = 0;
   }
 #if HOVER_PREVIEWS
   if (hoverc) {

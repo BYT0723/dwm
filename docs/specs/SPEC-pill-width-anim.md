@@ -13,8 +13,8 @@ Status: implemented
 3. The animation unit is an individual drawable segment (host, layout, each
    tags cell, each status block, each tab pill), not only a whole joined pill.
    The pill's caps and outline still span the joined pill's current width.
-4. Bar geometry/config changes, startup and reload snap to targets; only
-   content-driven width changes animate.
+4. Bar geometry/config changes, startup, reload and moving status to a newly
+   selected monitor snap to targets; only content-driven width changes animate.
 5. Transient overflow during a transition is clipped to the bar and never
    produces negative widths or inverted caps.
 → Correct me now or I will proceed as described.
@@ -105,8 +105,9 @@ moves with them.
     `tabanim` colour/content crossfade and `taganim` compact dot animation
     remain active and still request redraw frames.
 - Snapping triggers: first bar creation, reload, monitor geometry/orientation
-  change, `bh`/`pill_radius`/`pill_gap` changes, tag view switches, and tab
-  mode switches. Snap clears stale records.
+  change, `bh`/`pill_radius`/`pill_gap` changes, tag view switches, tab mode
+  switches, and selecting another monitor (only the status pill and its run
+  gap snap, since it moves with an unchanged width). Snap clears stale records.
 
 ### Frame scheduling and input
 - `pillanim_active()` is part of `baranim_active()`. Width animation uses the
@@ -123,8 +124,9 @@ moves with them.
 ## Commands
 - Build: `make clean && make` (warning-free)
 - Test: `make test`
-- X checks: `make check-x` (includes `tests/pill-width-anim-check.sh`);
-  `make smoke` includes `tests/tab-active-title-check.sh`
+- X checks: `make check-x` (includes `tests/pill-width-anim-check.sh` and
+  `tests/status-monitor-snap-check.sh`); `make smoke` includes
+  `tests/tab-active-title-check.sh`
 
 ## Project Structure
 - `config.h` → `pill_anim_ms`, remove `tab_anim_ms`.

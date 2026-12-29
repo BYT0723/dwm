@@ -120,7 +120,7 @@ Runtime (desktop components + consumer scripts: [dotfile](https://github.com/BYT
 | `sudo make install`                           | Binary + man page (`PREFIX=/usr/local`, see `config.mk`); never writes `$HOME` |
 | `make install-ids [STATUS_IDS_DIR=...]`       | Explicit opt-in: ship generated `contrib/status-ids.sh` to `~/.dwm` (only when changed); `install.sh` runs it |
 | `make test`                                   | X-free checks: `barparse`/`deskicon`/`xsettings` units, status-ids + key/doc drift |
-| `make check-x`                                | X regression suite: 15 Xvfb checks on displays `:60`–`:74`, serially |
+| `make check-x`                                | X regression suite: 20 Xvfb checks on displays `:60`–`:79`, serially |
 | `make smoke`                                  | E2E bar test on a private Xvfb display (screenshot, click scan, pill graphics) |
 | `make clean` / `make dist` / `make distcheck` / `make uninstall` | Clean artifacts / build tarball / build tarball and verify it compiles / uninstall |
 | `./install.sh [--all] [--cn] [--dry-run]`     | Arch bootstrap: build deps, fonts, dwm install, `~/.dwm` scripts (see Quick Start) |

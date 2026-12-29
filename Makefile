@@ -56,7 +56,8 @@ check-x: dwm
 		moveresize-window-check moveresize-minsize-check \
 		moveresize-resize-dirs-check tagview-check title-toggle-check \
 		window-type-float-check tags-pill-check tags-pill-anim-check \
-		hover-preview-height-check pill-width-anim-check; do \
+		hover-preview-height-check pill-width-anim-check \
+		status-monitor-snap-check; do \
 		echo "==> tests/$$t.sh :$$i"; \
 		./tests/$$t.sh ":$$i"; \
 		i=$$((i + 1)); \
