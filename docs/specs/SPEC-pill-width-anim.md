@@ -51,6 +51,7 @@ moves with them.
 ### Configuration and documentation
 - `config.h`: add `pill_anim_ms = 140` (0 disables width animation); remove
   `tab_anim_ms`; keep `tag_anim_ms`. Update the comments near both knobs.
+  Add `status_snap_delta = 4` (px; 0 = never snap small status width deltas).
 - README and `docs/specs/SPEC-tab-active-title.md` note the rename/replacement;
   do not rewrite the old spec's historical record. Add this spec to
   `docs/specs/README.md`.
@@ -69,7 +70,10 @@ moves with them.
   `from`/`to` targets and one shared progress. A target change while running
   starts a new transition from the current interpolated value to the new
   target; unchanged targets keep their current transition. Progress uses the
-  existing `anim.c` cubic ease-out, `ANIM_SCALE` and `ANIM_FRAME_MS`.
+  existing `anim.c` cubic ease-out, `ANIM_SCALE` and `ANIM_FRAME_MS`. Status
+  records snap instead when the new width differs from their previous target
+  by at most `status_snap_delta` px and the gap is unchanged, so frequently
+  updating status text does not keep the right zone drifting.
 - Widths drive one layout source: zone widths, `barzonewidth()`,
   `bar_centerx()`, `drawzone()` positions, joined-pill extents, caps/outlines,
   status cell positions, tab cell positions, and slots all consume current

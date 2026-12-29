@@ -1686,7 +1686,8 @@ static PillRec *pillrec_update(Monitor *m, PillRec *r, int w, int gap) {
   int ms = m->pill_snap ? 0 : pillms();
 
   r->seen = m->pill_frame;
-  pillw_set(&r->pw, w, gap, m->pill_now, (unsigned int)ms);
+  pillw_set(&r->pw, w, gap, m->pill_now, (unsigned int)ms,
+            r->kind == PW_STATUS ? status_snap_delta : 0);
   pillw_update(&r->pw, m->pill_now);
   if (pillw_running(&r->pw) && ms &&
       (!baranim_next || baranim_next <= m->pill_now))

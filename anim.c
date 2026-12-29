@@ -59,10 +59,15 @@ void pillw_snap(PillW *p, int w, int gap) {
   p->gap_from = p->gap_to = p->gap_cur = gap;
 }
 
-void pillw_set(PillW *p, int w, int gap, uint64_t now, unsigned int ms) {
+void pillw_set(PillW *p, int w, int gap, uint64_t now, unsigned int ms,
+               int snapdelta) {
+  int d;
+
   if (w == p->to && gap == p->gap_to)
     return;
-  if (!ms || (w == p->cur && gap == p->gap_cur)) {
+  d = w > p->to ? w - p->to : p->to - w;
+  if (!ms || (w == p->cur && gap == p->gap_cur) ||
+      (snapdelta > 0 && gap == p->gap_to && d <= snapdelta)) {
     pillw_snap(p, w, gap);
     return;
   }

@@ -32,7 +32,8 @@ typedef struct {
 } PillW;
 
 void pillw_snap(PillW *p, int w, int gap);
-void pillw_set(PillW *p, int w, int gap, uint64_t now, unsigned int ms);
+void pillw_set(PillW *p, int w, int gap, uint64_t now, unsigned int ms,
+               int snapdelta);
 void pillw_update(PillW *p, uint64_t now);
 int pillw_running(const PillW *p);
 unsigned long anim_mixbyte(unsigned long a, unsigned long b, int pct);

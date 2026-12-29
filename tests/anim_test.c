@@ -74,7 +74,7 @@ static void pillw(void) {
   CHECK(p.cur == 40 && p.gap_cur == 6, "snap values: %d %d", p.cur,
         p.gap_cur);
 
-  pillw_set(&p, 80, 0, 1000, 100);
+  pillw_set(&p, 80, 0, 1000, 100, 0);
   CHECK(pillw_running(&p), "target change starts animation");
   pillw_update(&p, 1050);
   CHECK(p.cur > 40 && p.cur < 80, "mid width: %d", p.cur);
@@ -82,12 +82,12 @@ static void pillw(void) {
 
   {
     int before = p.cur;
-    pillw_set(&p, 80, 0, 1050, 100);
+    pillw_set(&p, 80, 0, 1050, 100, 0);
     CHECK(p.cur == before, "same target keeps current frame: %d", p.cur);
     CHECK(pillw_running(&p), "same target keeps running");
   }
 
-  pillw_set(&p, 10, 6, 1050, 100);
+  pillw_set(&p, 10, 6, 1050, 100, 0);
   {
     int before = p.cur;
     CHECK(before > 40 && before < 80, "retarget starts at current: %d", before);
@@ -102,26 +102,47 @@ static void pillw(void) {
   CHECK(p.cur == 10 && p.gap_cur == 6, "retarget exact: %d %d", p.cur,
         p.gap_cur);
 
-  pillw_set(&p, 50, 0, 2000, 0);
+  pillw_set(&p, 50, 0, 2000, 0, 0);
   CHECK(!pillw_running(&p) && p.cur == 50 && p.gap_cur == 0,
         "zero duration snaps: %d %d", p.cur, p.gap_cur);
 
   /* a new segment appears from zero and departs back to zero */
   pillw_snap(&p, 0, 0);
-  pillw_set(&p, 40, 6, 3000, 100);
+  pillw_set(&p, 40, 6, 3000, 100, 0);
   pillw_update(&p, 3050);
   CHECK(p.cur > 0 && p.cur < 40, "appearing width: %d", p.cur);
   CHECK(p.gap_cur > 0 && p.gap_cur < 6, "appearing gap: %d", p.gap_cur);
   pillw_update(&p, 3200);
   CHECK(p.cur == 40 && p.gap_cur == 6, "appeared exact: %d %d", p.cur,
         p.gap_cur);
-  pillw_set(&p, 0, 0, 3300, 100);
+  pillw_set(&p, 0, 0, 3300, 100, 0);
   pillw_update(&p, 3350);
   CHECK(p.cur > 0 && p.cur < 40, "departing width: %d", p.cur);
   CHECK(p.gap_cur > 0 && p.gap_cur < 6, "departing gap: %d", p.gap_cur);
   pillw_update(&p, 3500);
   CHECK(!pillw_running(&p) && p.cur == 0 && p.gap_cur == 0,
         "departed exact: %d %d", p.cur, p.gap_cur);
+
+  /* a target within the snap threshold jumps instead of animating */
+  pillw_snap(&p, 100, 0);
+  pillw_set(&p, 103, 0, 4000, 100, 4);
+  CHECK(!pillw_running(&p) && p.cur == 103 && p.gap_cur == 0,
+        "near width delta snaps: %d %d", p.cur, p.gap_cur);
+
+  /* a gap change never takes the snap shortcut */
+  pillw_set(&p, 102, 6, 4000, 100, 4);
+  CHECK(pillw_running(&p), "gap change still animates");
+
+  /* a delta over the threshold still animates */
+  pillw_snap(&p, 100, 0);
+  pillw_set(&p, 110, 0, 5000, 100, 4);
+  CHECK(pillw_running(&p) && p.cur == 100, "large delta animates: %d",
+        p.cur);
+
+  /* zero threshold disables the snap shortcut */
+  pillw_snap(&p, 100, 0);
+  pillw_set(&p, 101, 0, 6000, 100, 0);
+  CHECK(pillw_running(&p), "zero threshold animates");
 }
 
 static void state(void) {

@@ -340,6 +340,7 @@ static const char *tag_names[] = {
 static const unsigned int pill_radius = 6;
 static const unsigned int pill_gap    = 6;
 static const unsigned int pill_anim_ms = 140; /* bar pill width/position transition in ms; 0 = instant */
+static const int status_snap_delta = 4; /* status pill width changes within this many px snap instead of animating; 0 = always animate */
 
 #if TAG_PILL_COMPACT
 /* Compact status dots: radius in px and gap in px between dot hitboxes */
