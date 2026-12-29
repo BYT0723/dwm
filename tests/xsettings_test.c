@@ -45,53 +45,66 @@ static size_t put32(unsigned char *b, size_t o, unsigned long v, int msb) {
   return o;
 }
 
-/* one string setting, with the 4-byte padding the payload requires */
-static size_t put_string(unsigned char *b, size_t o, int msb, const char *name,
-                         const char *value) {
-  size_t nlen = strlen(name), vlen = strlen(value);
-
-  o = put16(b, o, 1, msb); /* type 1: string */
-  o = put16(b, o, (unsigned)nlen, msb);
-  memcpy(b + o, name, nlen);
-  o += nlen;
-  while (o % 4)
-    b[o++] = 0;
-  o = put32(b, o, (unsigned long)vlen, msb);
-  memcpy(b + o, value, vlen);
-  o += vlen;
+static size_t align4(unsigned char *b, size_t o) {
   while (o % 4)
     b[o++] = 0;
   return o;
+}
+
+/* type, pad, name length, name, pad, last_change_serial */
+static size_t put_head(unsigned char *b, size_t o, int msb, unsigned type,
+                       const char *name) {
+  size_t nlen = strlen(name);
+
+  b[o++] = (unsigned char)type;
+  b[o++] = 0;
+  o = put16(b, o, (unsigned)nlen, msb);
+  memcpy(b + o, name, nlen);
+  o += nlen;
+  o = align4(b, o);
+  o = put32(b, o, 1, msb); /* last_change_serial */
+  return o;
+}
+
+/* one string setting, with the 4-byte padding the payload requires */
+static size_t put_string(unsigned char *b, size_t o, int msb, const char *name,
+                         const char *value) {
+  size_t vlen = strlen(value);
+
+  o = put_head(b, o, msb, 1, name);
+  o = put32(b, o, (unsigned long)vlen, msb);
+  memcpy(b + o, value, vlen);
+  o += vlen;
+  return align4(b, o);
 }
 
 /* one integer setting before the string, to exercise the skip path */
 static size_t put_int(unsigned char *b, size_t o, int msb, const char *name,
                       int value) {
-  size_t nlen = strlen(name);
+  o = put_head(b, o, msb, 0, name);
+  return put32(b, o, (unsigned long)(unsigned)value, msb);
+}
 
-  o = put16(b, o, 0, msb); /* type 0: integer */
-  o = put16(b, o, (unsigned)nlen, msb);
-  memcpy(b + o, name, nlen);
-  o += nlen;
-  while (o % 4)
-    b[o++] = 0;
-  o = put32(b, o, (unsigned long)(unsigned)value, msb);
+static size_t begin(unsigned char *b, int msb, unsigned long count) {
+  size_t o = 0;
+
+  memset(b, 0, 256);
+  b[o++] = (unsigned char)msb; /* byte order */
+  b[o++] = 0;
+  b[o++] = 0;
+  b[o++] = 0;
+  o = put32(b, o, 1, msb); /* serial */
+  o = put32(b, o, count, msb);
   return o;
 }
 
-static size_t begin(unsigned char *b, int msb) {
-  memset(b, 0, 128);
-  b[0] = (unsigned char)msb;
-  return 8; /* order byte, 3 pad, serial */
-}
-
 int main(void) {
-  unsigned char b[128];
+  unsigned char b[256];
   char out[64];
   size_t n;
 
   { /* LSBFirst string setting, name/value both needing padding */
-    n = begin(b, 0);
+    n = begin(b, 0, 1);
     n = put_string(b, n, 0, "Net/IconThemeName", "WhiteSur-dark");
     CHECK(xsettings_string(b, n, "Net/IconThemeName", out, sizeof out) == 1 &&
               strcmp(out, "WhiteSur-dark") == 0,
@@ -99,7 +112,7 @@ int main(void) {
   }
 
   { /* MSBFirst payload */
-    n = begin(b, 1);
+    n = begin(b, 1, 1);
     n = put_string(b, n, 1, "Net/IconThemeName", "Adwaita");
     CHECK(xsettings_string(b, n, "Net/IconThemeName", out, sizeof out) == 1 &&
               strcmp(out, "Adwaita") == 0,
@@ -107,7 +120,7 @@ int main(void) {
   }
 
   { /* integer settings before the string are skipped, not misparsed */
-    n = begin(b, 0);
+    n = begin(b, 0, 2);
     n = put_int(b, n, 0, "Net/DoubleClickTime", 400);
     n = put_string(b, n, 0, "Net/IconThemeName", "Papirus");
     CHECK(xsettings_string(b, n, "Net/IconThemeName", out, sizeof out) == 1 &&
@@ -116,21 +129,21 @@ int main(void) {
   }
 
   { /* another key does not match */
-    n = begin(b, 0);
+    n = begin(b, 0, 1);
     n = put_string(b, n, 0, "Net/ThemeName", "Adwaita");
     CHECK(xsettings_string(b, n, "Net/IconThemeName", out, sizeof out) == 0,
           "wrong key must not match");
   }
 
   { /* output buffer too small */
-    n = begin(b, 0);
+    n = begin(b, 0, 1);
     n = put_string(b, n, 0, "Net/IconThemeName", "WhiteSur-dark");
     CHECK(xsettings_string(b, n, "Net/IconThemeName", out, 4) == 0,
           "truncated output must fail");
   }
 
-  { /* truncated value length */
-    n = begin(b, 0);
+  { /* truncated value */
+    n = begin(b, 0, 1);
     n = put_string(b, n, 0, "Net/IconThemeName", "WhiteSur-dark");
     CHECK(xsettings_string(b, n - 6, "Net/IconThemeName", out, sizeof out) ==
               0,
@@ -138,7 +151,7 @@ int main(void) {
   }
 
   { /* a payload shorter than the header */
-    n = begin(b, 0);
+    n = begin(b, 0, 1);
     CHECK(xsettings_string(b, 6, "Net/IconThemeName", out, sizeof out) == 0,
           "short payload must fail");
     CHECK(xsettings_string(NULL, 0, "Net/IconThemeName", out, sizeof out) == 0,
@@ -146,9 +159,25 @@ int main(void) {
   }
 
   { /* empty settings list */
-    n = begin(b, 0);
+    n = begin(b, 0, 0);
     CHECK(xsettings_string(b, n, "Net/IconThemeName", out, sizeof out) == 0,
           "empty settings must fail");
+  }
+
+  { /* the old layout without N_SETTINGS/last_change_serial is rejected */
+    unsigned char old[64];
+
+    memset(old, 0, sizeof old);
+    n = put16(old, 0, 1, 0);
+    n = put16(old, n, 17, 0);
+    memcpy(old + n, "Net/IconThemeName", 17);
+    n += 17;
+    n = align4(old, n);
+    n = put32(old, n, 6, 0);
+    memcpy(old + n, "Adwaita", 6);
+    n += 6;
+    CHECK(xsettings_string(old, n, "Net/IconThemeName", out, sizeof out) == 0,
+          "old fake layout must be rejected");
   }
 
   printf("%s: %d checks, %d failures\n", failures ? "FAILED" : "ok", checks,

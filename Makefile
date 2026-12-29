@@ -46,7 +46,7 @@ test: tests/anim_test tests/barparse_test tests/deskicon_test tests/xsettings_te
 
 # X regression checks: each script owns its Xvfb display (passed as $1, one
 # unique display per script) and tears it down itself, so a plain serial loop
-# is enough. Displays :60-:78 are reserved here; keep smoke (:97) out of it.
+# is enough. Displays :60-:84 are reserved here; keep smoke (:97) out of it.
 check-x: dwm
 	@set -e; \
 	i=60; \
@@ -57,7 +57,8 @@ check-x: dwm
 		moveresize-resize-dirs-check tagview-check title-toggle-check \
 		window-type-float-check tags-pill-check tags-pill-anim-check \
 		hover-preview-height-check pill-width-anim-check \
-		status-monitor-snap-check; do \
+		status-monitor-snap-check layoutmenu-check many-clients-check \
+		sizehints-max-check showhide-monitor-check systray-width-check; do \
 		echo "==> tests/$$t.sh :$$i"; \
 		./tests/$$t.sh ":$$i"; \
 		i=$$((i + 1)); \

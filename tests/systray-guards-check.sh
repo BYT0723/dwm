@@ -87,6 +87,79 @@ wait "$PROBEPID" 2>/dev/null || true
 PROBEPID=
 stop_dwm
 
+# cleanup(): a normal quit must reparent docked icon windows to root before
+# destroying the tray windows, so tray apps keep their windows.
+start_dwm
+"$WORK/probe" "$DISP" hold >/dev/null 2>&1 &
+PROBEPID=$!
+i=0
+while [ "$i" -lt 40 ]; do
+  [ -n "$(xdotool search --classname Systray 2>/dev/null | head -n 1)" ] &&
+    break
+  sleep 0.05
+  i=$((i + 1))
+done
+if [ -z "$(xdotool search --classname Systray 2>/dev/null | head -n 1)" ]; then
+  echo "FAIL: tray icon did not dock before cleanup test"
+  fail=1
+else
+  stop_dwm
+  sleep 0.2
+  if [ -n "$(xdotool search --classname Systray 2>/dev/null | head -n 1)" ]; then
+    echo "PASS: docked tray icon survives WM cleanup"
+  else
+    echo "FAIL: WM cleanup destroyed the docked tray icon"
+    fail=1
+  fi
+fi
+kill "$PROBEPID" 2>/dev/null || true
+wait "$PROBEPID" 2>/dev/null || true
+PROBEPID=
+if [ -n "${DWMPID:-}" ]; then
+  stop_dwm
+fi
+
+# switcher(): a client docked while the switcher is held open is unmanaged;
+# unmanage() must drop it from switcherlist before switcherhide() frees its
+# stage copy, or the released overlay dereferences a freed Client.
+if command -v xterm >/dev/null 2>&1; then
+  start_dwm
+  xterm -class sw1 -name sw1 -geometry 20x5+0+0 >/dev/null 2>&1 &
+  X1=$!
+  xterm -class sw2 -name sw2 -geometry 20x5+100+50 >/dev/null 2>&1 &
+  X2=$!
+  if t_wait_win sw1 30 0.1 >/dev/null && t_wait_win sw2 30 0.1 >/dev/null; then
+    sleep 0.4
+    xdotool keydown super
+    sleep 0.1
+    xdotool keydown grave
+    sleep 0.25
+    "$WORK/probe" "$DISP" managed >/dev/null 2>&1 &
+    PROBEPID=$!
+    sleep 1.7
+    xdotool keyup grave 2>/dev/null || true
+    xdotool keyup super 2>/dev/null || true
+    sleep 0.5
+    if kill -0 "$DWMPID" 2>/dev/null; then
+      echo "PASS: switcher survives a client docking while it is open"
+    else
+      echo "FAIL: dwm exited when a client docked during the switcher"
+      tail -5 "$WORK/dwm.log"
+      fail=1
+    fi
+    kill "$PROBEPID" 2>/dev/null || true
+    wait "$PROBEPID" 2>/dev/null || true
+    PROBEPID=
+  else
+    echo "FAIL: xterm clients for the switcher test did not appear"
+    fail=1
+  fi
+  kill "$X1" "$X2" 2>/dev/null || true
+  wait "$X1" 2>/dev/null || true
+  wait "$X2" 2>/dev/null || true
+  stop_dwm
+fi
+
 # dock/kill storm: a tray helper that restarts or crashes repeatedly must not
 # leave stale icons or take the WM down; the final dock still has to work
 start_dwm

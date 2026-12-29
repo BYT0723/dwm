@@ -1195,6 +1195,7 @@ void cleanup(void) {
   Arg a = {.ui = ~0};
   Layout foo = {"", NULL};
   Monitor *m;
+  Client *ci;
   size_t i;
 
   view(&a, KeyPressMask);
@@ -1207,6 +1208,8 @@ void cleanup(void) {
     cleanupmon(mons);
 
   if (tray_show && systray) {
+    for (ci = systray->icons; ci; ci = ci->next)
+      XReparentWindow(dpy, ci->win, root, ci->x, ci->y);
     while (systray->icons)
       removesystrayicon(systray->icons);
     if (systray->btn) {
@@ -2475,7 +2478,10 @@ void drawbar(Monitor *m) {
 #endif
   }
   if (tray_show && m == systraytomon(m)) {
-    stw = getsystraywidth();
+    unsigned int tw = getsystraywidth();
+    unsigned int inner = barwininnerw(m);
+
+    stw = (int)(tw > inner ? inner : tw);
   }
 
   drw_setscheme(drw, scheme[flatbar ? SchemeSystray : SchemeEmpty]);
@@ -2496,7 +2502,9 @@ void drawbar(Monitor *m) {
      window's: the window stops at the systray, so window centring would sit
      half a systray left of the monitor's middle. */
   zones = barzones(m);
-  barw = barwininnerw(m) - stw;
+  barw = barwininnerw(m) > (unsigned int)stw
+             ? (int)(barwininnerw(m) - (unsigned int)stw)
+             : 1;
   leftw = barzonewidth(m, zones.left, zones.nleft, occ, n, 0);
   if (leftw > barw)
     leftw = barw;
@@ -2561,7 +2569,8 @@ void drawbar(Monitor *m) {
     }
   }
 #endif
-  drw_map(drw, m->barwin, 0, 0, m->ww - stw, bh);
+  drw_map(drw, m->barwin, 0, 0,
+          m->ww > (unsigned int)stw ? m->ww - (unsigned int)stw : 1, bh);
 }
 
 void drawbars(void) {
@@ -3435,8 +3444,8 @@ static int tablayout(Monitor *m, int avail, TabCell *cells, int max,
             cells[nc].x = x;
             cells[nc].w = pw->cur;
             cells[nc].c = (Client *)ents[i].r->ptr;
+            nc++;
           }
-          nc++;
         }
       }
       if (pw->cur > 0 || pw->gap_cur > 0)
@@ -4831,23 +4840,29 @@ static Picture loadiconfile(const char *path, unsigned int alpha, int target,
   return loadiconimage(im, alpha, target, icw, ich);
 }
 
-/* Net/IconThemeName from the root _XSETTINGS_SETTINGS property. Read once
-   after a successful lookup, so an xsettingsd that starts late is still
-   picked up; empty means "fall back to the GTK settings files". */
+/* Net/IconThemeName from the _XSETTINGS_SETTINGS property on the XSettings
+   manager's selection owner window. Read once after a successful lookup, so
+   an xsettingsd that starts late is still picked up; empty means "fall back
+   to the GTK settings files". */
 static const char *xsetting_theme(void) {
-  static Atom xs;
+  static Atom xs, sel;
   static char theme[256];
   static int loaded;
   int format;
   unsigned long n, extra;
   unsigned char *data = NULL;
   Atom actual;
+  Window owner;
 
   if (loaded)
     return theme;
-  if (!xs)
+  if (!xs) {
     xs = XInternAtom(dpy, "_XSETTINGS_SETTINGS", False);
-  if (XGetWindowProperty(dpy, root, xs, 0L, LONG_MAX, False, AnyPropertyType,
+    sel = XInternAtom(dpy, "_XSETTINGS_S0", False);
+  }
+  owner = XGetSelectionOwner(dpy, sel);
+  if (owner != None &&
+      XGetWindowProperty(dpy, owner, xs, 0L, LONG_MAX, False, AnyPropertyType,
                          &actual, &format, &n, &extra, &data) == Success &&
       data && format == 8) {
     if (xsettings_string(data, n, "Net/IconThemeName", theme, sizeof theme))
@@ -5501,7 +5516,8 @@ static void switcherhide(void) {
      once, so drop the staging copies as soon as the overlay closes instead of
      keeping one full-size pixmap per window alive */
   for (i = 0; i < switchern; i++)
-    freestage(switcherlist[i]);
+    if (switcherlist[i])
+      freestage(switcherlist[i]);
 }
 
 /* centre the overlay on selmon and (re)create it at w x h */
@@ -5599,6 +5615,8 @@ static void switcherdraw(void) {
       if (idx >= switchern)
         break;
       c = switcherlist[idx];
+      if (!c)
+        continue;
       cx = pad + col * (cardw + gap);
       cy = pad + r * (cardh + gap);
       scm = (idx == switchersel) ? SchemeSel : (HIDDEN(c) ? SchemeHid : SchemeNorm);
@@ -5727,7 +5745,7 @@ void switcher(const Arg *arg, unsigned int event) {
   }
   XUngrabKeyboard(dpy, CurrentTime);
   switcherhide();
-  if (commit && switchersel < switchern)
+  if (commit && switchersel < switchern && switcherlist[switchersel])
     switchercommit(switcherlist[switchersel]);
 }
 /* Window switcher }}} */
@@ -5930,6 +5948,8 @@ void layoutmenu(const Arg *arg, unsigned int event) {
     return;
 
   i = atoi(c);
+  if (i < 0 || i >= (int)LENGTH(layouts))
+    return;
   setlayout(&((Arg){.v = &layouts[i]}), KeyPressMask);
 }
 
@@ -6452,10 +6472,14 @@ static unsigned int barwininnerw(Monitor *m) {
    keeps the pinned monitor's right end free for its separate systray
    window. */
 static void barwininnersize(Monitor *m, unsigned int *w, unsigned int *h) {
+  unsigned int tw;
+
   *w = barwininnerw(m);
   *h = bh > 2 * flatborder ? bh - 2 * flatborder : 1;
-  if (!flatbar && tray_show && m == systraytomon(m))
-    *w -= getsystraywidth();
+  if (!flatbar && tray_show && m == systraytomon(m)) {
+    tw = getsystraywidth();
+    *w = *w > tw ? *w - tw : 1;
+  }
 }
 
 void resizebarwin(Monitor *m) {
@@ -6468,6 +6492,8 @@ void resizebarwin(Monitor *m) {
 void resizeclient(Client *c, int x, int y, int w, int h) {
   XWindowChanges wc;
 
+  w = MAX(1, MIN(w, 65535));
+  h = MAX(1, MIN(h, 65535));
   c->oldx = c->x;
   c->x = wc.x = x;
   c->oldy = c->y;
@@ -7403,6 +7429,8 @@ void seturgent(Client *c, int urg) {
 }
 
 void showhide(Client *c, int *rootheight) {
+  unsigned int mtag;
+
   if (!c)
     return;
   if (ISVISIBLE(c)) {
@@ -7417,19 +7445,20 @@ void showhide(Client *c, int *rootheight) {
     /* hide clients bottom up: park the frame offscreen but keep it mapped
        so composite hidden-client snapshots keep working */
     showhide(c->snext, rootheight);
+    mtag = c->mon->tagset[c->mon->seltags];
 
     /* root height is only needed to park a client below every monitor; read
        it once per arrange (the first hidden client fills it in) instead of
        paying a round trip per hidden client */
-    if (c->tags > selmon->tagset[selmon->seltags] && *rootheight <= 0) {
+    if (c->tags > mtag && *rootheight <= 0) {
       XWindowAttributes ra;
 
       if (XGetWindowAttributes(dpy, root, &ra))
         *rootheight = ra.height;
     }
-    if (c->tags < selmon->tagset[selmon->seltags])
+    if (c->tags < mtag)
       XMoveWindow(dpy, c->frame, c->x, -c->h * 3/2);
-    else if (c->tags > selmon->tagset[selmon->seltags])
+    else if (c->tags > mtag)
       XMoveWindow(dpy, c->frame, c->x, *rootheight * 3/2);
   }
   updateicon(c);
@@ -8294,6 +8323,7 @@ void unfocus(Client *c, int setfocus) {
 void unmanage(Client *c, int destroyed) {
   Monitor *m = c->mon, *tm;
   XWindowChanges wc;
+  int i;
 
   for (tm = mons; tm; tm = tm->next) {
     if (tm->tabanim_from == c) {
@@ -8304,10 +8334,15 @@ void unmanage(Client *c, int destroyed) {
       tm->tabanim_seen = NULL;
   }
   runwindowhook(c, "close");
+  for (i = 0; i < switchern; i++)
+    if (switcherlist[i] == c)
+      switcherlist[i] = NULL;
   detach(c);
   detachstack(c);
   freeicon(c);
 #if HOVER_PREVIEWS
+  if (c == hoverc)
+    hoverhide();
   freehspic(c);
 #endif
   freestage(c);
@@ -8661,8 +8696,12 @@ void updatesizehints(Client *c) {
   } else
     c->incw = c->inch = 0;
   if (size.flags & PMaxSize) {
-    c->maxw = size.max_width;
-    c->maxh = size.max_height;
+    c->maxw = size.max_width >= 1 && size.max_width <= 65535
+                  ? size.max_width
+                  : 0;
+    c->maxh = size.max_height >= 1 && size.max_height <= 65535
+                  ? size.max_height
+                  : 0;
   } else
     c->maxw = c->maxh = 0;
   if (size.flags & PMinSize) {
@@ -8857,7 +8896,7 @@ static void updatesystraymerged(int flag) {
   XSetWindowAttributes wa;
   Client *i;
   Monitor *m = systraytomon(NULL);
-  unsigned int base;
+  unsigned int base, tw, inner;
   int updatebar = flag & 1, refresh = flag & 2;
 
   if (!m || !m->barwin)
@@ -8886,7 +8925,9 @@ static void updatesystraymerged(int flag) {
     systray->mon = m;
   }
 
-  base = barwininnerw(m) - getsystraywidth();
+  inner = barwininnerw(m);
+  tw = getsystraywidth();
+  base = inner > tw ? inner - tw : 1;
   systrayrowplace(m, (int)base, systrayicony(), 1, refresh);
   XSync(dpy, False);
 
@@ -9083,6 +9124,18 @@ void updatesystrayicongeom(Client *i, int w, int h) {
     i->w = 1;
   if (i->w > sw)
     i->w = sw;
+  {
+    Monitor *m = systraytomon(NULL);
+
+    if (m) {
+      unsigned int inner = barwininnerw(m);
+      unsigned int chrome = pill_gap + tray_spacing;
+      unsigned int avail = inner > chrome ? inner - chrome : 1;
+
+      if (i->w > (int)avail)
+        i->w = (int)avail;
+    }
+  }
   i->y = (bh - 2 * bar_borderpx - newh) / 2;
 }
 

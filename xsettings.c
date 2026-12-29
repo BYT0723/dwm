@@ -18,32 +18,33 @@ static unsigned long get32(const unsigned char *p, int msb) {
 
 int xsettings_string(const unsigned char *data, unsigned long len,
                      const char *name, char *out, size_t outlen) {
-  unsigned long off;
+  unsigned long nsettings, off;
   size_t nlen;
   int msb;
 
-  if (!data || len < 8 || !name || !*name || !out || outlen == 0)
+  if (!data || len < 12 || !name || !*name || !out || outlen == 0)
     return 0;
   if (data[0] > 1)
     return 0;
   msb = data[0] == 1;
   nlen = strlen(name);
-  off = 8; /* byte order + padding + serial */
-  while (off + 4 <= len) {
+  nsettings = get32(data + 8, msb); /* byte order + pad, serial, n_settings */
+  off = 12;
+  while (nsettings-- && off + 4 <= len) {
     unsigned int type, snlen;
     int match;
 
-    type = get16(data + off, msb);
-    off += 2;
-    snlen = get16(data + off, msb);
-    off += 2;
+    type = data[off];
+    snlen = get16(data + off + 2, msb);
+    off += 4;
     if (off + snlen > len)
       return 0;
     match = snlen == nlen && memcmp(data + off, name, nlen) == 0;
     off += snlen;
     off = (off + 3) & ~3UL;
-    if (off > len)
+    if (off > len || off + 4 > len)
       return 0;
+    off += 4; /* last_change_serial */
     if (type == 0) { /* integer */
       if (off + 4 > len)
         return 0;

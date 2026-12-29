@@ -105,11 +105,15 @@ cc -O2 -Wall -o "$WORK/xsettings-set" "$ROOT/tests/xsettings-set.c" -lX11 ||
 cc -O2 -Wall -o "$WORK/wmhints-client" "$ROOT/tests/wmhints-icon-client.c" \
   -lX11 || fail "could not build wmhints-icon-client"
 
-# -noreset keeps the root XSettings property after xsettings-set exits; a
-# server reset on the last client would wipe it before dwm starts
+# xsettings-set stays alive to own the _XSETTINGS_S0 selection; the harness
+# cleanup kills it after the test.
 t_xvfb_ready() {
-  "$WORK/xsettings-set" XSTheme || fail "could not set the XSettings property"
+  "$WORK/xsettings-set" XSTheme >/dev/null 2>&1 &
+  XS_PID=$!
+  T_PIDS="${T_PIDS:-} $XS_PID"
   sleep 0.2
+  kill -0 "$XS_PID" 2>/dev/null ||
+    fail "could not publish the XSettings selection"
 }
 T_DWM_DEATH_MSG="FAIL: dwm exited (see $WORK/dwm.log)"
 t_start_dwm
