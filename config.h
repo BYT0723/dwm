@@ -339,6 +339,7 @@ static const char *tag_names[] = {
    pills, zones and TabModeIconTitle pills. */
 static const unsigned int pill_radius = 6;
 static const unsigned int pill_gap    = 6;
+static const unsigned int pill_anim_ms = 140; /* bar pill width/position transition in ms; 0 = instant */
 
 #if TAG_PILL_COMPACT
 /* Compact status dots: radius in px and gap in px between dot hitboxes */
@@ -362,14 +363,13 @@ static const int stacked_rows = 1;
 static const unsigned int tab_width    = 16;         /* TabModeIconTitle: pill width; TabModeIconTitleActive: active pill width, in characters */
 static const         char tab_text[]   = "{title}";  /* TabModeIconTitle and TabModeIconTitleActive; {title}, {class} */
 static const unsigned int tab_icon_gap = 8;          /* TabModeIcons only: space in px between icons in the shared pill */
-static const unsigned int tab_anim_ms  = 140;        /* TabModeIconTitleActive focus transition in ms; 0 = instant */
 
 /* tab rendering mode:
  * TabModeIconTitle:       one pill per client, icon + title (tab_text), tab_width wide
  * TabModeIcons:           every icon in a single shared pill, tab_text is ignored
  * TabModeIconTitleActive: one pill per client; the focused pill is icon + title
  *                         (tab_text) at fixed tab_width, the rest icon-only;
- *                         focus changes animate over tab_anim_ms
+ *                         focus changes animate over pill_anim_ms
  * Starts in this mode; MODKEY|ShiftMask+b (toggletabmode) cycles the mode at runtime. */
 typedef enum { TabModeIconTitle, TabModeIcons, TabModeIconTitleActive } TabMode;
 static TabMode tab_mode = TabModeIcons;

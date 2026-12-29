@@ -53,6 +53,45 @@ int anim_mix(int a, int b, int pct) {
   return (int)(a + (int64_t)(b - a) * pct / ANIM_SCALE);
 }
 
+void pillw_snap(PillW *p, int w, int gap) {
+  anim_stop(&p->a);
+  p->from = p->to = p->cur = w;
+  p->gap_from = p->gap_to = p->gap_cur = gap;
+}
+
+void pillw_set(PillW *p, int w, int gap, uint64_t now, unsigned int ms) {
+  if (w == p->to && gap == p->gap_to)
+    return;
+  if (!ms || (w == p->cur && gap == p->gap_cur)) {
+    pillw_snap(p, w, gap);
+    return;
+  }
+  p->from = p->cur;
+  p->to = w;
+  p->gap_from = p->gap_cur;
+  p->gap_to = gap;
+  anim_start(&p->a, now, ms);
+}
+
+void pillw_update(PillW *p, uint64_t now) {
+  if (!anim_running(&p->a)) {
+    p->cur = p->to;
+    p->gap_cur = p->gap_to;
+    return;
+  }
+  anim_update(&p->a, now);
+  p->cur = anim_mix(p->from, p->to, p->a.pct);
+  p->gap_cur = anim_mix(p->gap_from, p->gap_to, p->a.pct);
+  if (!anim_running(&p->a)) {
+    p->cur = p->to;
+    p->gap_cur = p->gap_to;
+  }
+}
+
+int pillw_running(const PillW *p) {
+  return anim_running(&p->a);
+}
+
 unsigned long anim_mixbyte(unsigned long a, unsigned long b, int pct) {
   if (pct <= 0)
     return a & 0xff;

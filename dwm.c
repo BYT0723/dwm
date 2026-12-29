@@ -300,6 +300,17 @@ typedef struct {
 #define TAB_CELLS 64
 
 typedef struct Pertag Pertag;
+enum { PW_ITEM, PW_RUN, PW_TAG, PW_STATUS, PW_TAB };
+typedef struct {
+  int used, seen, kind, sub, order;
+  const void *ptr;
+  PillW pw;
+} PillRec;
+#define PILL_RECS 256
+typedef struct {
+  PillRec *r;
+  int ghost, blank, order;
+} TabEnt;
 struct Monitor {
   char ltsymbol[16];
   float mfact;
@@ -329,6 +340,9 @@ struct Monitor {
   unsigned int taganim_from; /* selected tag mask at the start of the transition */
   unsigned int taganim_seen; /* selected tag mask at the last bar update */
   Anim taganim;              /* eased progress of the current tag transition */
+  PillRec pills[PILL_RECS];
+  int pill_frame, pill_snap;
+  uint64_t pill_now;
   Client *clients;
   Client *sel;
   Client *stack;
@@ -393,6 +407,10 @@ static Monitor *dirtomon(int dir);
 static void drawbar(Monitor *m);
 static void drawbars(void);
 static void drawtabborder(int x, int w, Clr *s);
+static PillRec *pillrec_get(Monitor *m, int kind, const void *ptr, int sub,
+                            int w, int gap);
+static void pillanim_reset(Monitor *m);
+static int pillanim_active(void);
 static int drawstatusseg(Monitor *m, int x, const BarItem *items, size_t k,
                          size_t n, int first, int last);
 static int tagswidth(Monitor *m, int occ);
@@ -408,7 +426,7 @@ static void drawdisc(int x, int y, int d);
 static uint32_t prealpha(uint32_t p, uint32_t custom_alpha);
 static void iconscale(uint32_t w, uint32_t h, uint32_t target, uint32_t *cw,
                       uint32_t *ch);
-static void tabdraw(Monitor *m, int x, const TabCell *cells, int ncells);
+static void tabdraw(Monitor *m, int x, const TabCell *cells, int ncells, int roww);
 static int titleh(Client *c);
 static void updatenodecor(Client *c);
 static int tabiconsize(void);
@@ -551,12 +569,12 @@ static void sigterm(int unused);
 static void sigusr1(int unused);
 static void spawn(const Arg *arg, unsigned int event);
 static void runwindowhook(Client *c, const char *action);
-static int statusblock_idx(int id);
-static void statuspills_buildrun(const BarItem *items, size_t k, size_t n);
-static int runstatuswidth(const BarItem *items, size_t k, size_t n);
+static void statuspills_buildrun(Monitor *m, const BarItem *items, size_t k,
+                                 size_t n);
+static int runstatuswidth(Monitor *m, const BarItem *items, size_t k, size_t n);
 static int barpillwidth(Monitor *m, const BarItem *items, size_t k, size_t run,
-                        int occ);
-static int segdrawn(Monitor *m, BarModule mod, int id, int occ);
+                        int occ, int *target);
+static int tab_targetw;
 static void statusparse(const char *text);
 static int status_block_width(int i);
 static int barzonewidth(Monitor *m, const BarItem *items, size_t nitems, int occ,
@@ -655,7 +673,6 @@ typedef struct {
   unsigned int id;
   int x, w;
   int poff;
-  int gap;
   int blk;
 } StatusCell;
 static StatusCell scells[MAX_STBLOCKS];
@@ -668,7 +685,8 @@ typedef struct {
 static StatusPill spills[MAX_STBLOCKS];
 static int nspills;
 static int spillidx; /* draw-time cursor into spills */
-static int stpills_w;                     /* total drawn width of the pills */
+static int stpills_w;                     /* total current width of the pills */
+static int stpills_tw;                    /* total settled target width */
 static int statuscmdn;
 static char lastbutton[] = "-";
 static int screen;
@@ -680,6 +698,7 @@ static int lpad;        /* left padding for text, equal lrpad/2  */
 static int vp;          /* vertical padding for bar */
 static int sp;          /* side padding for bar */
 static int pillr;        /* bar pill corner radius, MIN(pill_radius, lpad) */
+static int drawr;        /* effective cap radius of the pill being drawn */
 static int (*xerrorxlib)(Display *, XErrorEvent *);
 static unsigned int numlockmask = 0;
 static void (*handler[LASTEvent])(XEvent *) = {
@@ -781,8 +800,8 @@ static void tagdot_state(int sel, int occ, int urg, Clr *fill, Clr *ring,
 static void tagdot_paint(Clr fill, Clr ring, int cx, int cy, int r);
 static void taganim_update(Monitor *m, uint64_t now);
 static int taganim_active(void);
-static int drawtagscompact(Monitor *m, int x, int occ, int urg, int first,
-                           int last);
+static int drawtagscompact(Monitor *m, const BarItem *item, int x, int occ,
+                           int urg, int first, int last);
 static const char *tagcombo_placeholder(const char *f, size_t *plen, void *ctx);
 #endif
 
@@ -1489,6 +1508,7 @@ Monitor *createmon(void) {
   m->nmaster = nmaster;
   m->showbar = showbar;
   m->topbar = topbar;
+  m->pill_snap = 1;
   m->gappih = gappih;
   m->gappiv = gappiv;
   m->gappoh = gappoh;
@@ -1593,11 +1613,11 @@ static void drawtabborder(int x, int w, Clr *s) {
     return;
   if (s && s != prev)
     drw_setscheme(drw, s);
-  if (pillr > 0 && w > 2 * pillr) {
-    drw_rounded_border(drw, x, 0, bh, pillr, RoundedLeft, bar_borderpx);
-    drw_rounded_border(drw, x + w - pillr, 0, bh, pillr, RoundedRight, bar_borderpx);
-    drw_rect_border(drw, x + pillr, 0, w - 2 * pillr, bar_borderpx);
-    drw_rect_border(drw, x + pillr, bh - bar_borderpx, w - 2 * pillr, bar_borderpx);
+  if (drawr > 0 && w > 2 * drawr) {
+    drw_rounded_border(drw, x, 0, bh, drawr, RoundedLeft, bar_borderpx);
+    drw_rounded_border(drw, x + w - drawr, 0, bh, drawr, RoundedRight, bar_borderpx);
+    drw_rect_border(drw, x + drawr, 0, w - 2 * drawr, bar_borderpx);
+    drw_rect_border(drw, x + drawr, bh - bar_borderpx, w - 2 * drawr, bar_borderpx);
   } else {
     drw_rect_border(drw, x, 0, w, bar_borderpx);
     drw_rect_border(drw, x, bh - bar_borderpx, w, bar_borderpx);
@@ -1644,39 +1664,87 @@ static size_t pillrun(const BarItem *items, size_t nitems, size_t k) {
   return run ? run : 1;
 }
 
-/* index of the first parsed status block tagged with id, -1 when the writer
-   left it out (empty panel, portrait cut). statusparse() must have run. */
-static int statusblock_idx(int id) {
+/* duration for pill width transitions: flatbar and pill_anim_ms == 0 snap */
+static int pillms(void) {
+  return (flatbar || !pill_anim_ms) ? 0 : (int)pill_anim_ms;
+}
+
+/* fetch/update the animated width record for one drawable bar segment.
+   callers pass the segment's settled target width and preceding gap; the
+   returned record's pw.cur / pw.gap_cur drive the current frame layout. */
+static PillRec *pillrec_find(Monitor *m, int kind, const void *ptr, int sub) {
   int i;
 
-  for (i = 0; i < nstblocks; i++)
-    if (stblocks[i].id == (unsigned int)id)
-      return i;
-  return -1;
+  for (i = 0; i < PILL_RECS; i++)
+    if (m->pills[i].used && m->pills[i].kind == kind &&
+        m->pills[i].ptr == ptr && m->pills[i].sub == sub)
+      return &m->pills[i];
+  return NULL;
 }
 
-/* 1 if the bar item draws anything: host and layout always do, tags only
-   with a visible tag, a status block only when the writer emitted it.
-   statusparse() must have run before asking about BarStatus. */
-static int segdrawn(Monitor *m, BarModule mod, int id, int occ) {
-  if (mod == BarHost || mod == BarLayout)
-    return 1;
-  if (mod == BarTags)
-    return tagswidth(m, occ) > 0;
-  if (mod == BarStatus)
-    return statusblock_idx(id) >= 0;
-  return 0;
+static PillRec *pillrec_update(Monitor *m, PillRec *r, int w, int gap) {
+  int ms = m->pill_snap ? 0 : pillms();
+
+  r->seen = m->pill_frame;
+  pillw_set(&r->pw, w, gap, m->pill_now, (unsigned int)ms);
+  pillw_update(&r->pw, m->pill_now);
+  if (pillw_running(&r->pw) && ms &&
+      (!baranim_next || baranim_next <= m->pill_now))
+    baranim_next = m->pill_now + ANIM_FRAME_MS;
+  return r;
 }
 
-/* 1 if any item from `from` on draws anything; landing first/last on drawn
-   segments so absent blocks never steal a cap */
-static int hasdrawnafter(Monitor *m, const BarItem *items, size_t k, size_t run,
-                         size_t from, int occ) {
-  size_t o;
+static PillRec *pillrec_get(Monitor *m, int kind, const void *ptr, int sub,
+                            int w, int gap) {
+  PillRec *r = pillrec_find(m, kind, ptr, sub);
+  int i;
 
-  for (o = from; o < run; o++)
-    if (segdrawn(m, items[k + o].mod, items[k + o].id, occ))
-      return 1;
+  if (!r) {
+    for (i = 0; i < PILL_RECS && m->pills[i].used; i++)
+      ;
+    if (i >= PILL_RECS)
+      return &m->pills[0];
+    r = &m->pills[i];
+    r->used = 1;
+    r->kind = kind;
+    r->ptr = ptr;
+    r->sub = sub;
+    pillw_snap(&r->pw, 0, 0);
+  }
+  return pillrec_update(m, r, w, gap);
+}
+
+/* forget all animated widths and snap the next draw to its targets */
+static void pillanim_reset(Monitor *m) {
+  int i;
+
+  for (i = 0; i < PILL_RECS; i++) {
+    m->pills[i].used = 0;
+    m->pills[i].seen = 0;
+  }
+  m->pill_frame = 0;
+  m->pill_now = 0;
+  m->pill_snap = 1;
+}
+
+/* tag view switches snap pill widths (and stop the focus crossfade): the
+   tag dots still ease on their own tag_anim_ms clock */
+static void pillview_reset(Monitor *m) {
+  m->tabanim_from = NULL;
+  m->tabanim_seen = NULL;
+  anim_stop(&m->tabanim);
+  pillanim_reset(m);
+}
+
+static int pillanim_active(void) {
+  Monitor *m;
+  int i;
+
+  for (m = mons; m; m = m->next)
+    if (m->showbar)
+      for (i = 0; i < PILL_RECS; i++)
+        if (m->pills[i].used && pillw_running(&m->pills[i].pw))
+          return 1;
   return 0;
 }
 
@@ -1706,6 +1774,33 @@ static int tagswidth(Monitor *m, int occ) {
 #endif
 }
 
+/* animated current width of one BarTags item; *target receives its settled
+   width. Compact tags keep a fixed width; full tags animate each visible tag
+   cell and keep shrinking cells for tags that just disappeared. */
+static int tagitemwidth(Monitor *m, const BarItem *item, int occ, int *target) {
+#if TAG_PILL_COMPACT
+  int tw = tagswidth(m, occ);
+  PillRec *r = pillrec_get(m, PW_ITEM, item, 0, tw, 0);
+
+  if (target)
+    *target = tw;
+  return r->pw.cur;
+#else
+  int i, w = 0, tw = 0;
+
+  for (i = 0; i < (int)LENGTH(tags); i++) {
+    int vis = tagvisible(m, occ, i), vw = vis ? tagtextw((unsigned int)i) : 0;
+    PillRec *r = pillrec_get(m, PW_TAG, item, i, vw, 0);
+
+    w += r->pw.cur;
+    tw += vw;
+  }
+  if (target)
+    *target = tw;
+  return w;
+#endif
+}
+
 /* Paint the pill's left cap at x. pillr <= lpad by construction (setup
    clamps it), so the text inset is always lpad: the rounded cap covers the
    first pillr pixels and a square fill extends it to lpad, keeping the fill
@@ -1713,9 +1808,9 @@ static int tagswidth(Monitor *m, int occ) {
    strip uses its background. Unlike drawpillcap, this paints no body
    (tags/layout runs fill their own background). */
 static void drawleftcap(int x) {
-  drw_rounded(drw, x, 0, bh, pillr, RoundedLeft);
-  if (lpad > pillr)
-    drw_rect(drw, x + pillr, 0, (unsigned int)(lpad - pillr), bh, 1, 1);
+  drw_rounded(drw, x, 0, bh, drawr, RoundedLeft);
+  if (lpad > drawr)
+    drw_rect(drw, x + drawr, 0, (unsigned int)(lpad - drawr), bh, 1, 1);
 }
 
 #if TAG_PILL_COMPACT
@@ -1838,21 +1933,26 @@ static void tagdot_paint(Clr fill, Clr ring, int cx, int cy, int r) {
    filled + ring = urgent). Dots keep fixed geometry and each one is
    clickable like a full tag; last shortens the dot zone for the right cap
    the way drawlayout() does. Returns the new x. */
-static int drawtagscompact(Monitor *m, int x, int occ, int urg, int first, int last) {
+static int drawtagscompact(Monitor *m, const BarItem *item, int x, int occ, int urg, int first, int last) {
   unsigned int selmask = m->tagset[m->seltags];
   unsigned int oldmask = m->taganim_from ? m->taganim_from : selmask;
   int pct = m->taganim_from ? m->taganim.pct : ANIM_SCALE;
   int gx = x, n = (int)LENGTH(tags), r = tagdotr(), d = 2 * r;
   int gap = (int)tag_dot_gap, pitch = d + gap;
-  int zone = tagdotswidth(), zw = zone - (last ? pillr : 0);
+  int cw = tagitemwidth(m, item, occ, NULL), reserve = last ? MIN(drawr, cw) : 0;
+  int visw = cw - reserve;
+  int zone = tagdotswidth(), zw = zone - reserve;
   int sel, nsel, multi, i, dx, cy = bh / 2, lw = tagleftw();
 
+  if (visw <= 0)
+    return x;
+  drw_clip(drw, x, 0, (unsigned int)visw, bh);
   tagsel(m, &sel, &nsel);
   multi = nsel > 1;
   drw_setscheme(drw, scheme[SchemeTagSel]);
   if (!multi && sel >= 0) {
     char text[64];
-    int cap = first && x == gx && pillr > 0;
+    int cap = first && drawr > 0;
 
     template_expand(tag_text, tag_placeholder, &sel, text, sizeof(text));
     if (cap)
@@ -1866,7 +1966,7 @@ static int drawtagscompact(Monitor *m, int x, int occ, int urg, int first, int l
     /* multi-select: the combo label in the full cell, so the reserved width
        reads as intentional; inverts when any viewed tag is urgent */
     char text[64];
-    int cap = first && x == gx && pillr > 0;
+    int cap = first && drawr > 0;
     int minv = (urg & selmask) != 0;
     unsigned int cn = (unsigned int)nsel;
 
@@ -1886,7 +1986,7 @@ static int drawtagscompact(Monitor *m, int x, int occ, int urg, int first, int l
        never moves its neighbours or the pill */
     int cx = dx + lpad + i * pitch + pitch / 2;
     int x0 = i ? dx + lpad + i * pitch - gap / 2 : dx;
-    int x1 = (i == n - 1) ? dx + zw + (last ? pillr : 0)
+    int x1 = (i == n - 1) ? dx + zw + reserve
                           : dx + lpad + (i + 1) * pitch - gap / 2;
 
     {
@@ -1912,59 +2012,90 @@ static int drawtagscompact(Monitor *m, int x, int occ, int urg, int first, int l
   /* the pill tail is the NORM dot zone, so the right cap drawbarpill appends
      uses its background */
   drw_setscheme(drw, scheme[SchemeTagNorm]);
-  return dx + zw;
+  drw_unclip(drw);
+  return gx + cw - reserve;
 }
 #endif
 
 /* the visible tags from x on. first draws the pill's left cap and keeps the
    first run clear of it; last shortens the final run so the right cap fits
    inside its padding, the way drawlayout() does. Returns the new x. */
-static int drawtags(Monitor *m, int x, int occ, int urg, int first, int last) {
+static int drawtags(Monitor *m, const BarItem *item, int x, int occ, int urg,
+                    int first, int last) {
 #if TAG_PILL_COMPACT
-  return drawtagscompact(m, x, occ, urg, first, last);
+  return drawtagscompact(m, item, x, occ, urg, first, last);
 #else
-  int gx = x, i, w, lastvis = -1;
+  int cw[LENGTH(tags)], tw[LENGTH(tags)];
+  int i, c, lastidx = -1, firstidx = -1, total = 0, start = x;
 
-  if (last)
-    for (i = 0; i < LENGTH(tags); i++)
-      if (tagvisible(m, occ, i))
-        lastvis = i;
+  for (i = 0; i < (int)LENGTH(tags); i++) {
+    int t = tagvisible(m, occ, i) ? tagtextw((unsigned int)i) : 0;
+    PillRec *r = pillrec_get(m, PW_TAG, item, i, t, 0);
 
-  for (i = 0; i < LENGTH(tags); i++) {
+    cw[i] = r->pw.cur;
+    tw[i] = t;
+    if (cw[i] > 0) {
+      if (firstidx < 0)
+        firstidx = i;
+      lastidx = i;
+      total += cw[i];
+    }
+  }
+  if (total <= 0)
+    return x;
+  for (i = 0; i < (int)LENGTH(tags); i++) {
     char text[64];
-    int cap, skip, tx, tw;
+    int cap, skip, tx, reserve;
 
-    /* Do not draw vacant tags when policy_hide_vacant_tags is set */
-    if (!tagvisible(m, occ, i))
+    c = cw[i];
+    if (c <= 0)
       continue;
     template_expand(tag_text, tag_placeholder, &i, text, sizeof(text));
-    tw = tagtextw((unsigned int)i);
-    w = tw - (i == lastvis ? pillr : 0);
+    reserve = (last && i == lastidx) ? MIN(drawr, c) : 0;
     drw_setscheme(drw, scheme[m->tagset[m->seltags] & 1 << i ? SchemeTagSel : SchemeTagNorm]);
-    cap = first && x == gx && pillr > 0;
-    skip = cap;
-    if (cap)
-      drawleftcap(x);
     tx = x;
-    x = drw_text(drw, x, 0, w, bh, lpad, text, urg & 1 << i, skip);
-    addslot(m, tx, tw, ClkTagBar, (Arg){.ui = 1 << i});
+    if (c - reserve > 0) {
+      drw_clip(drw, x, 0, (unsigned int)(c - reserve), bh);
+      if (first && i == firstidx && drawr > 0) {
+        drawleftcap(x);
+        skip = 1;
+      } else
+        skip = 0;
+      x += drw_text(drw, x, 0, (unsigned int)MAX(MAX(tw[i], c) - reserve, 0), bh,
+                    lpad, text, urg & 1 << i, skip);
+      drw_unclip(drw);
+    }
+    x = tx + c - reserve;
+    addslot(m, tx, c, ClkTagBar, (Arg){.ui = 1 << i});
   }
-  return x;
+  return start + total - (last ? MIN(drawr, cw[lastidx]) : 0);
 #endif
 }
 
 /* the layout symbol from x on; first draws the left cap, last leaves room for
    the right one. Returns the new x. */
-static int drawstrpill(Monitor *m, int x, int first, int last, int scm,
-                       const char *text, unsigned int click) {
-  int w = TEXTW(text);
-  int skip = first && pillr > 0;
+static int drawstrpill(Monitor *m, const BarItem *item, int x, int first,
+                       int last, int scm, const char *text,
+                       unsigned int click) {
+  int tw = TEXTW(text), cw, reserve, skip, visw;
 
+  cw = pillrec_get(m, PW_ITEM, item, 0, tw, 0)->pw.cur;
+  if (cw <= 0)
+    return x;
+  reserve = last ? MIN(drawr, cw) : 0;
+  visw = cw - reserve;
+  skip = first && drawr > 0;
   drw_setscheme(drw, scheme[scm]);
-  if (skip)
-    drawleftcap(x);
-  addslot(m, x, w, click, (Arg){0});
-  return drw_text(drw, x, 0, w - (last ? pillr : 0), bh, lpad, text, 0, skip);
+  if (visw > 0) {
+    drw_clip(drw, x, 0, (unsigned int)visw, bh);
+    if (skip)
+      drawleftcap(x);
+    addslot(m, x, cw, click, (Arg){0});
+    drw_text(drw, x, 0, (unsigned int)MAX(MAX(tw, cw) - reserve, 0), bh, lpad,
+             text, 0, skip);
+    drw_unclip(drw);
+  }
+  return x + visw;
 }
 
 /* the layout slot doubles as the desktop-mode indicator */
@@ -1974,58 +2105,111 @@ static const char *desktoplsymbol(Monitor *m) {
   return m->desktop_alert ? desktop_alert_symbol : desktop_symbol;
 }
 
-static int drawlayout(Monitor *m, int x, int first, int last) {
-  return drawstrpill(m, x, first, last, SchemeLayout, desktoplsymbol(m),
+static int drawlayout(Monitor *m, const BarItem *item, int x, int first,
+                      int last) {
+  return drawstrpill(m, item, x, first, last, SchemeLayout, desktoplsymbol(m),
                      ClkLtSymbol);
 }
 
 /* the host symbol from x on; first draws the left cap, last leaves room for
    the right one. Returns the new x. */
-static int drawhost(Monitor *m, int x, int first, int last) {
-  return drawstrpill(m, x, first, last, SchemeHost, host, ClkHost);
+static int drawhost(Monitor *m, const BarItem *item, int x, int first,
+                    int last) {
+  return drawstrpill(m, item, x, first, last, SchemeHost, host, ClkHost);
+}
+
+/* animated current and settled target width of one bar item; status groups
+   advance *ng over the consecutive BarStatus items they draw as one pane. */
+static int baritemwidth(Monitor *m, const BarItem *items, size_t k, size_t run,
+                        int occ, size_t *ng, int *target) {
+  const BarItem *item = &items[k];
+  int cw = 0, tw = 0;
+
+  *ng = 1;
+  if (item->mod == BarHost) {
+    tw = TEXTW(host);
+    cw = pillrec_get(m, PW_ITEM, item, 0, tw, 0)->pw.cur;
+  } else if (item->mod == BarTags) {
+    cw = tagitemwidth(m, item, occ, &tw);
+  } else if (item->mod == BarLayout) {
+    tw = TEXTW(desktoplsymbol(m));
+    cw = pillrec_get(m, PW_ITEM, item, 0, tw, 0)->pw.cur;
+  } else if (item->mod == BarStatus) {
+    size_t g = 1;
+
+    while (k + g < run && items[k + g].mod == BarStatus)
+      g++;
+    *ng = g;
+    if (m == selmon) {
+      cw = runstatuswidth(m, items, k, g);
+      tw = stpills_tw;
+    }
+  }
+  if (target)
+    *target = tw;
+  return cw;
 }
 
 /* draw the pill formed by the items [k, k + pillrun(k)): host, tags, layout
    and status blocks join into one pill with shared outer caps and one
    outline. Consecutive BarStatus items draw as one joined segment; first/last
-   land on the drawn segments so absent blocks never steal a cap. Records the
-   slots and closes the pill with a right cap plus its outline. Returns the
-   new x. */
+   land on the visible segments so absent blocks never steal a cap. Returns
+   the new x. */
 static int drawbarpill(Monitor *m, const BarItem *items, size_t nitems, size_t k,
                        int x, int occ, int urg) {
-  int gx = x, first = !flatbar, appendcap = 0;
-  size_t run = pillrun(items, nitems, k), j;
+  int cw[PILL_RECS], tgt[PILL_RECS];
+  size_t glen[PILL_RECS];
+  size_t run = pillrun(items, nitems, k), j, g, o;
+  int gx = x, first = !flatbar, appendcap = 0, total = 0;
+  int lastj = -1;
 
+  if (run > PILL_RECS)
+    run = PILL_RECS;
   statusparse(stext);
-  for (j = 0; j < run; j++) {
-    /* the last drawn segment of the run leaves room for the shared cap;
-       flat has no caps, so every segment draws full-bleed */
-    int before = x, last = flatbar ? 0 : !hasdrawnafter(m, items, k, run, j + 1, occ);
+  for (j = 0; j < run; j += g) {
+    cw[j] = baritemwidth(m, items, k + j, run, occ, &g, &tgt[j]);
+    if (j + g > run)
+      g = run - j;
+    glen[j] = g;
+    for (o = 1; o < g; o++)
+      glen[j + o] = 0;
+    total += cw[j];
+    if (cw[j] > 0)
+      lastj = (int)j;
+  }
+  drawr = 0;
+  if (!flatbar && pillr > 0 && total > 2 * pillr && lastj >= 0) {
+    if (items[k + lastj].mod == BarStatus || cw[lastj] >= pillr)
+      drawr = pillr;
+  }
+
+  for (j = 0; j < run; j += g) {
+    int before = x, last = 1;
+
+    g = glen[j] ? glen[j] : 1;
+    if (cw[j] <= 0)
+      continue;
+    for (o = j + g; o < run; o++)
+      if (cw[o] > 0) {
+        last = 0;
+        break;
+      }
+    last = flatbar ? 0 : last;
 
     if (items[k + j].mod == BarTags) {
-      if (!segdrawn(m, BarTags, 0, occ))
-        continue; /* no visible tag: no segment, no cap */
-      x = drawtags(m, x, occ, urg, first, last);
+      x = drawtags(m, &items[k + j], x, occ, urg, first, last);
       if (last)
         appendcap = 1;
     } else if (items[k + j].mod == BarHost) {
-      x = drawhost(m, x, first, last);
+      x = drawhost(m, &items[k + j], x, first, last);
       if (last)
         appendcap = 1;
     } else if (items[k + j].mod == BarLayout) {
-      x = drawlayout(m, x, first, last);
+      x = drawlayout(m, &items[k + j], x, first, last);
       if (last)
         appendcap = 1;
     } else {
-      /* consecutive status blocks draw as one joined segment, so their
-         writer colours flow across blocks like one pill's panes */
-      size_t g = 1;
-
-      while (j + g < run && items[k + j + g].mod == BarStatus)
-        g++;
-      last = flatbar ? 0 : !hasdrawnafter(m, items, k, run, j + g, occ);
       x = drawstatusseg(m, x, items, k + j, g, first, last);
-      j += g - 1;
     }
     if (x > before)
       first = 0;
@@ -2034,31 +2218,41 @@ static int drawbarpill(Monitor *m, const BarItem *items, size_t nitems, size_t k
   if (x > gx && !flatbar) {
     /* host/tags/layout shorten their last run for the cap; a trailing status
        segment already painted its own cap over its last runs */
-    if (appendcap)
-      x += drw_rounded(drw, x, 0, bh, pillr, RoundedRight);
+    if (appendcap && drawr > 0)
+      x += drw_rounded(drw, x, 0, bh, drawr, RoundedRight);
     drawtabborder(gx, x - gx, scheme[SchemeStatus]);
   }
   return x;
 }
 
-/* width of one pill run: host, tags, layout and the present status blocks. A
-   run that draws nothing has width 0, so the caller drops it with its gap. */
+/* current and settled target width of one pill run: host, tags, layout and
+   the present status blocks. */
 static int barpillwidth(Monitor *m, const BarItem *items, size_t k, size_t run,
-                        int occ) {
-  size_t j;
-  int w = 0;
+                        int occ, int *target) {
+  size_t j = 0, g;
+  int w = 0, tw = 0;
 
-  for (j = 0; j < run; j++) {
-    if (items[k + j].mod == BarHost)
-      w += TEXTW(host);
-    else if (items[k + j].mod == BarTags)
-      w += tagswidth(m, occ);
-    else if (items[k + j].mod == BarLayout)
-      w += TEXTW(desktoplsymbol(m));
-    else if (items[k + j].mod == BarStatus && m == selmon)
-      w += runstatuswidth(items, k + j, 1);
+  while (j < run) {
+    int t = 0;
+
+    w += baritemwidth(m, items, k + j, run, occ, &g, &t);
+    tw += t;
+    j += g;
   }
+  if (target)
+    *target = tw;
   return w;
+}
+
+/* gap before a zone item: animates from the old gap to the target gap while
+   the item appears or disappears, and the first target-drawn item has none. */
+static int zonerungap(Monitor *m, const BarItem *item, int present,
+                      int *tfirst) {
+  int gap = present ? (*tfirst ? 0 : (int)pill_gap) : 0;
+
+  if (present)
+    *tfirst = 0;
+  return pillrec_get(m, PW_RUN, item, 0, 0, gap)->pw.gap_cur;
 }
 
 /* width a zone takes, counting the gaps between its pills; avail is the
@@ -2066,8 +2260,9 @@ static int barpillwidth(Monitor *m, const BarItem *items, size_t k, size_t run,
 static int barzonewidth(Monitor *m, const BarItem *items, size_t nitems,
                         int occ, int n, int avail) {
   size_t k, run;
-  int w = 0, first = 1;
+  int w = 0, tfirst = 1;
 
+  (void)n;
   for (k = 0; k < nitems; k += run) {
     if (items[k].mod == BarPillBreak) {
       run = 1;
@@ -2075,25 +2270,17 @@ static int barzonewidth(Monitor *m, const BarItem *items, size_t nitems,
     }
     run = pillrun(items, nitems, k);
     if (barjoinable(items[k].mod)) {
-      int rw = barpillwidth(m, items, k, run, occ);
+      int tw, rw = barpillwidth(m, items, k, run, occ, &tw);
 
-      /* a run that draws nothing (absent blocks, vacant tags) emits no
-         pill and no gap, like a status pill of absent blocks used to */
-      if (rw == 0)
-        continue;
-      if (!first)
-        w += (int)pill_gap;
-      first = 0;
+      w += zonerungap(m, &items[k], tw > 0, &tfirst);
       w += rw;
     } else if (items[k].mod == BarTabs) {
-      if (!first)
-        w += (int)pill_gap;
-      first = 0;
-      w += tablayout(m, avail, NULL, 0, NULL);
+      int row = tablayout(m, avail, NULL, 0, NULL);
+
+      w += zonerungap(m, &items[k], tab_targetw > 0, &tfirst);
+      w += row;
     } else { /* BarNone: an intentionally empty slot */
-      if (!first)
-        w += (int)pill_gap;
-      first = 0;
+      w += zonerungap(m, &items[k], 1, &tfirst);
     }
   }
   return w;
@@ -2129,52 +2316,49 @@ static BarZones barzones(Monitor *m) {
 
 /* draw one zone left to right and record its slots; tabs take width w */
 static int drawzone(Monitor *m, const BarItem *items, size_t nitems, int x,
-                    int w, int occ, int urg, int n) {
-  size_t k;
-  int first = 1;
+                    int avail, int occ, int urg, int n) {
+  size_t k, run;
+  int tfirst = 1;
 
-  for (k = 0; k < nitems; k++) {
-    if (items[k].mod == BarPillBreak)
+  (void)n;
+  for (k = 0; k < nitems; k += run) {
+    int cw, tw, gap;
+
+    if (items[k].mod == BarPillBreak) {
+      run = 1;
       continue; /* separator: no pill, no gap */
+    }
+    run = pillrun(items, nitems, k);
     if (barjoinable(items[k].mod)) {
-      size_t run = pillrun(items, nitems, k);
-
-      if (barpillwidth(m, items, k, run, occ) == 0) {
-        k += run - 1;
-        continue; /* nothing drawn: no pill, no gap */
-      }
-      if (!first)
-        x += (int)pill_gap;
-      first = 0;
-      x = drawbarpill(m, items, nitems, k, x, occ, urg);
-      k += run - 1;
+      cw = barpillwidth(m, items, k, run, occ, &tw);
+      gap = zonerungap(m, &items[k], tw > 0, &tfirst);
+      x += gap;
+      if (cw > 0)
+        x = drawbarpill(m, items, nitems, k, x, occ, urg);
       continue;
     }
-    if (!first)
-      x += (int)pill_gap;
-    first = 0;
-    switch (items[k].mod) {
-    case BarTabs: {
-      /* the zone was sized to this row, so laying it out again gives the
-         same geometry the measurement used */
+    if (items[k].mod == BarTabs) {
       TabCell cells[TAB_CELLS];
-      int nc = 0, roww = tablayout(m, w, cells, TAB_CELLS, &nc);
+      int nc = 0, roww = tablayout(m, avail, cells, TAB_CELLS, &nc);
 
-      if (nc > 0)
-        tabdraw(m, x, cells, nc);
-      x += roww;
-      break;
+      gap = zonerungap(m, &items[k], tab_targetw > 0, &tfirst);
+      x += gap;
+      if (roww > 0) {
+        if (nc > 0 || tab_mode == TabModeIcons)
+          tabdraw(m, x, cells, nc, roww);
+        x += roww;
+      }
+      continue;
     }
-    default: /* BarNone: an intentionally empty slot (BarStatus is joinable
-              and always drawn by drawbarpill above, never reaches here) */
-      break;
-    }
+    /* BarNone: an intentionally empty slot (BarStatus is joinable and always
+       drawn by drawbarpill above, never reaches here) */
+    x += zonerungap(m, &items[k], 1, &tfirst);
   }
   return x;
 }
 
 static void tabanim_update(Monitor *m, uint64_t now) {
-  if (tab_mode != TabModeIconTitleActive || !tab_anim_ms) {
+  if (tab_mode != TabModeIconTitleActive || !pill_anim_ms) {
     m->tabanim_from = NULL;
     anim_stop(&m->tabanim);
     m->tabanim_seen = m->sel;
@@ -2183,8 +2367,8 @@ static void tabanim_update(Monitor *m, uint64_t now) {
   if (m->tabanim_seen != m->sel) {
     if (m->tabanim_seen && m->sel) {
       m->tabanim_from = m->tabanim_seen;
-      anim_start(&m->tabanim, now, tab_anim_ms);
-      baranim_next = now + MIN(ANIM_FRAME_MS, (uint64_t)tab_anim_ms);
+      anim_start(&m->tabanim, now, pill_anim_ms);
+      baranim_next = now + MIN(ANIM_FRAME_MS, (uint64_t)pill_anim_ms);
     } else {
       m->tabanim_from = NULL;
       anim_stop(&m->tabanim);
@@ -2252,6 +2436,8 @@ static int baranim_active(void) {
   if (taganim_active())
     return 1;
 #endif
+  if (pillanim_active())
+    return 1;
   return tabanim_active();
 }
 
@@ -2267,6 +2453,8 @@ void drawbar(Monitor *m) {
   {
     uint64_t now = hovernow();
 
+    m->pill_frame++;
+    m->pill_now = now;
     tabanim_update(m, now);
 #if TAG_PILL_COMPACT
     taganim_update(m, now);
@@ -2310,21 +2498,54 @@ void drawbar(Monitor *m) {
   rightw = barzonewidth(m, zones.right, zones.nright, occ, n, 0);
   if (rightw > barw - leftw - rgap)
     rightw = barw - leftw - rgap;
-  centerw = barzonewidth(m, zones.center, zones.ncenter, occ, n,
-                         barw - leftw - rightw - rgap);
-  if (centerw > barw - leftw - rightw - rgap)
-    centerw = barw - leftw - rightw - rgap;
-  if (centerw < 0)
-    centerw = 0;
-  /* centred on the monitor while there is slack, but never over a side zone:
-     a middle that is as wide as the gap can only fill that gap */
-  centerx = bar_centerx(barw, stw, leftw, rightw + rgap, centerw);
+  {
+    int centeravail = barw - leftw - rightw - rgap;
 
-  m->nslots = 0;
-  drawzone(m, zones.left, zones.nleft, 0, 0, occ, urg, n);
-  drawzone(m, zones.center, zones.ncenter, centerx, centerw, occ, urg, n);
-  drawzone(m, zones.right, zones.nright, barw - rightw - rgap, 0, occ, urg, n);
+    if (centeravail < 0)
+      centeravail = 0;
+    centerw = barzonewidth(m, zones.center, zones.ncenter, occ, n,
+                           centeravail);
+    if (centerw > centeravail)
+      centerw = centeravail;
+    if (centerw < 0)
+      centerw = 0;
+    /* centred on the monitor while there is slack, but never over a side zone:
+       a middle that is as wide as the gap can only fill that gap */
+    centerx = bar_centerx(barw, stw, leftw, rightw + rgap, centerw);
+    m->nslots = 0;
+    drawzone(m, zones.left, zones.nleft, 0, 0, occ, urg, n);
+    drawzone(m, zones.center, zones.ncenter, centerx, centeravail, occ, urg, n);
+    drawzone(m, zones.right, zones.nright, barw - rightw - rgap, 0, occ, urg, n);
+  }
 
+  {
+    int i;
+
+    for (i = 0; i < PILL_RECS; i++)
+      if (m->pills[i].used && m->pills[i].seen != m->pill_frame)
+        m->pills[i].used = 0;
+    m->pill_snap = 0;
+  }
+#if HOVER_PREVIEWS
+  if (hoverc) {
+    const BarSlot *hs = NULL;
+    int i;
+
+    for (i = 0; i < m->nslots; i++)
+      if (m->slots[i].click == ClkWinTitle && m->slots[i].arg.v == hoverc) {
+        hs = &m->slots[i];
+        break;
+      }
+    if (!hs)
+      hoverhide();
+    else if (hs->x != hoverx || hs->w != hoverw) {
+      hoverx = hs->x;
+      hoverw = hs->w;
+      if (!hoverarm)
+        hoverhide(); /* shown tooltip: dismiss instead of moving stale */
+    }
+  }
+#endif
   drw_map(drw, m->barwin, 0, 0, m->ww - stw, bh);
 }
 
@@ -2566,10 +2787,12 @@ static void drawpillcap(Clr *work, int capx, int pillw) {
   drw_setscheme(drw, work);
   if (pillw > 0)
     drw_rect(drw, capx, 0, (unsigned int)pillw, bh, 1, 1);
-  drw_setscheme(drw, scheme[SchemeEmpty]);
-  drw_rect(drw, capx, 0, pillr, bh, 1, 0);
-  drw_setscheme(drw, work);
-  drw_rounded(drw, capx, 0, bh, pillr, RoundedLeft);
+  if (drawr > 0) {
+    drw_setscheme(drw, scheme[SchemeEmpty]);
+    drw_rect(drw, capx, 0, drawr, bh, 1, 0);
+    drw_setscheme(drw, work);
+    drw_rounded(drw, capx, 0, bh, drawr, RoundedLeft);
+  }
 }
 
 /* 1 if the drawn cell's block carries a ^s^ row break and stacking is on */
@@ -2592,14 +2815,14 @@ static int cell_stacked(int ci) {
    the cell opens the pill its left cap already paints [rowx0, pillr): start
    after the cap so the rounded corner survives. */
 static void rowfill(int ci, int rowx0, int pillstart) {
-  int bw = scells[ci].w - (scells[ci].gap ? (int)pill_gap : 0);
+  int bw = scells[ci].w;
   int fx = rowx0;
 
-  if (pillstart >= 0 && rowx0 == pillstart && pillr > 0) {
-    if (bw <= pillr)
+  if (pillstart >= 0 && rowx0 == pillstart && drawr > 0) {
+    if (bw <= drawr)
       return;
-    fx += pillr;
-    bw -= pillr;
+    fx += drawr;
+    bw -= drawr;
   }
   if (bw > 0)
     drw_rect(drw, fx, 0, (unsigned int)bw, (unsigned int)bh, 1, 1);
@@ -2626,16 +2849,25 @@ static void seg_reset_pillbase(SegState *s) {
 /* paint the pending left cap with the pill's first run */
 static void seg_flush_cap(SegState *s) {
   if (s->capx >= 0) {
+    drw_unclip(drw);
     drawpillcap(s->work, s->capx, s->pillw);
     s->pillprologue = 0;
     s->capx = -1;
   }
 }
 
+/* clip drawing to the current status cell's animated content width */
+static void seg_cellclip(SegState *s) {
+  if (s->ci >= 0 && s->ci < nscells && scells[s->ci].w > 0)
+    drw_clip(drw, s->origin + scells[s->ci].x, 0,
+             (unsigned int)scells[s->ci].w, bh);
+  else
+    drw_unclip(drw);
+}
+
 /* level x to the stacked cell's layout width; caller guards rowx0/ci >= 0 */
 static void seg_level_x(int *x, SegState *s) {
-  int fix = s->rowx0 + scells[s->ci].w -
-            (scells[s->ci].gap ? (int)pill_gap : 0);
+  int fix = s->rowx0 + scells[s->ci].w;
 
   if (*x < fix)
     *x = fix;
@@ -2679,7 +2911,7 @@ static int drawstatusseg(Monitor *m, int x, const BarItem *items, size_t k,
      visible text (control characters dropped), stblocks the block ids, and
      pbuf the segment's blocks with cap markers injected */
   statusparse(stext);
-  statuspills_buildrun(items, k, n);
+  statuspills_buildrun(m, items, k, n);
   if (pbuf[0] == '\0')
     return x; /* every block absent: no segment, no gap */
   text = pbuf;
@@ -2705,12 +2937,14 @@ static int drawstatusseg(Monitor *m, int x, const BarItem *items, size_t k,
       text[i] = '\0';
       if (strlen(text) > 0) {
         seg_flush_cap(&s);
+        seg_cellclip(&s);
         if (s.needfill && s.rowx0 >= 0 && s.ci >= 0) {
           rowfill(s.ci, s.rowx0, s.pillstart);
           s.needfill = 0;
         }
         w = TEXTW(text);
-        drw_text(drw, x, s.ry, w, s.rh, lpad, text, 0, skip_pad);
+        if (s.ci < 0 || (s.ci < nscells && scells[s.ci].w > 0))
+          drw_text(drw, x, s.ry, w, s.rh, lpad, text, 0, skip_pad);
         skip_pad = 0;
         x += w;
       }
@@ -2745,6 +2979,7 @@ static int drawstatusseg(Monitor *m, int x, const BarItem *items, size_t k,
              block (the battery ^r/^f icon) loses its pixels. The flush is a
              no-op once the pill's body is down. */
           seg_flush_cap(&s);
+          seg_cellclip(&s);
           rx = atoi(text + ++i);
           while (text[i] && text[i] != ',')
             i++;
@@ -2756,7 +2991,8 @@ static int drawstatusseg(Monitor *m, int x, const BarItem *items, size_t k,
             i++;
           rh = text[i] ? atoi(text + ++i) : 0;
 
-          drw_rect(drw, rx + x, ry, rw, rh, 1, 0);
+          if (s.ci < 0 || (s.ci < nscells && scells[s.ci].w > 0))
+            drw_rect(drw, rx + x, ry, rw, rh, 1, 0);
         } else if (text[i] == 'f')
           x += atoi(text + ++i);
         else if (text[i] == 's' && text[i + 1] == '^' && !s.row && s.ci >= 0 &&
@@ -2769,7 +3005,7 @@ static int drawstatusseg(Monitor *m, int x, const BarItem *items, size_t k,
           s.row = 1;
           s.ry = bh / 2;
           skip_pad = (s.pillstart >= 0 &&
-                      s.origin + scells[s.ci].x == s.pillstart && pillr > 0);
+                      s.origin + scells[s.ci].x == s.pillstart && drawr > 0);
         } else if (text[i] == PILL_OPEN) {
           /* remember the cap and draw it with the pill's first run instead:
              the pill's own ^b must apply first so cap, body and text agree,
@@ -2793,7 +3029,7 @@ static int drawstatusseg(Monitor *m, int x, const BarItem *items, size_t k,
              leading ^b then refines its background */
           seg_reset_pillbase(&s);
           s.pillprologue = 1;
-          skip_pad = (pillr > 0);
+          skip_pad = (drawr > 0);
         } else if (text[i] == PILL_CLOSE) {
           if (s.rowx0 >= 0 && s.ci >= 0)
             seg_level_x(&x, &s);
@@ -2801,14 +3037,16 @@ static int drawstatusseg(Monitor *m, int x, const BarItem *items, size_t k,
           if (!last)
             continue; /* a following segment continues the pill */
           seg_flush_cap(&s);
-          if (pillr <= 0)
+          drw_unclip(drw);
+          if (drawr <= 0)
             continue; /* square pill: no right cap to paint */
           /* the right cap overlaps the last runs; the caller draws the one
              outline around the whole pill, so no border and no gap here */
           drw_setscheme(drw, scheme[SchemeEmpty]);
-          drw_rect(drw, x-pillr, 0, pillr, bh, 1, 0);
+          drw_rect(drw, s.origin + roww - drawr, 0, drawr, bh, 1, 0);
           drw_setscheme(drw, s.work);
-          drw_rounded(drw, x-pillr, 0, bh, pillr, RoundedRight);
+          drw_rounded(drw, s.origin + roww - drawr, 0, bh, drawr,
+                      RoundedRight);
         }
       }
 
@@ -2825,7 +3063,9 @@ static int drawstatusseg(Monitor *m, int x, const BarItem *items, size_t k,
       while (s.ci + 1 < nscells && text - pbuf >= scells[s.ci + 1].poff) {
         if (s.rowx0 >= 0 && s.ci >= 0)
           seg_level_x(&x, &s);
+        drw_unclip(drw);
         s.ci++;
+        x = s.origin + scells[s.ci].x;
         if (cell_stacked(s.ci)) {
           s.rowx0 = s.origin + scells[s.ci].x;
           s.needfill = 1;
@@ -2849,15 +3089,18 @@ static int drawstatusseg(Monitor *m, int x, const BarItem *items, size_t k,
        TEXTW("") = lrpad pixels in the scheme's background, leaving a stray
        block-coloured rectangle after the last pill */
     if (*text) {
+      seg_cellclip(&s);
       if (s.needfill && s.rowx0 >= 0 && s.ci >= 0) {
         rowfill(s.ci, s.rowx0, s.pillstart);
         s.needfill = 0;
       }
       w = TEXTW(text);
-      drw_text(drw, x, s.ry, w, s.rh, lpad, text, 0, 0);
+      if (s.ci < 0 || (s.ci < nscells && scells[s.ci].w > 0))
+        drw_text(drw, x, s.ry, w, s.rh, lpad, text, 0, 0);
     }
   }
 
+  drw_unclip(drw);
   drw_setfontset(drw, fonts_set);
   drw_setscheme(drw, scheme[SchemeNorm]);
 
@@ -2971,165 +3214,230 @@ static int tabactivew(void) {
   return tab_width * drw_fontset_getwidth(drw, " ") + lrpad;
 }
 
-/* pill width, interpolated from the outgoing selection while a transition runs */
+/* settled width of a tab pill: active = fixed tab_width, inactive = icon */
 static int tabcellw(Monitor *m, Client *c) {
-  int w = c == m->sel ? tabactivew() : tabiconw(c);
-  int oldw;
-
-  if (!m->tabanim_from || m->tabanim.pct >= ANIM_SCALE)
-    return w;
-  oldw = c == m->tabanim_from ? tabactivew() : tabiconw(c);
-  return anim_mix(oldw, w, m->tabanim.pct);
+  return c == m->sel ? tabactivew() : tabiconw(c);
 }
 
-/* lay the tab row out inside avail. When cells is non-NULL the per-cell
-   geometry is recorded too, so the zone measurement (cells == NULL) and the
-   painter always agree: both run this one function. Returns the row width.
-   TabModeIconTitle keeps the configured nominal width and levels the row to
-   avail when it does not fit; TabModeIcons sizes each cell to its icon and,
-   when the icons do not fit, closes the gaps before dropping trailing ones;
-   TabModeIconTitleActive sizes inactive pills to their icon and the focused
-   pill to the fixed tab_width, shrinking pill_gap first, then dropping trailing
-   inactive pills, and finally clamping the active pill to avail. */
+/* lay the tab row out inside avail. Target widths decide membership and
+   gaps; each client's current animated width and gap then place the cells,
+   keeping dropped clients as shrinking tails until they reach zero. */
 static int tablayout(Monitor *m, int avail, TabCell *cells, int max,
                      int *ncells) {
-  int widths[TAB_CELLS];
-  int i, n = 0, want, total, x, g;
+  Client *vcl[TAB_CELLS];
+  int vw[TAB_CELLS], tgap[TAB_CELLS], end[TAB_CELLS];
+  int i, j, n = 0, want, total = 0, x, g, any = 0, nc = 0;
   BarCellsMode mode;
   Client *c;
 
   if (ncells)
     *ncells = 0;
+  tab_targetw = 0;
 
   if (tab_mode == TabModeIconTitleActive) {
-    Client *cl[TAB_CELLS];
-    int total;
-
     for (c = m->clients; c && n < TAB_CELLS; c = c->next) {
       if (!ISVISIBLE(c))
         continue;
-      cl[n] = c;
-      widths[n] = tabcellw(m, c);
+      vcl[n] = c;
+      vw[n] = tabcellw(m, c);
       n++;
     }
-    if (n <= 0 || avail <= 0)
-      return 0;
-    for (g = (int)pill_gap; ; g--) {
-      total = -g;
-      for (i = 0; i < n; i++)
-        total += widths[i] + g;
-      if (total <= avail || g <= 0)
-        break;
-    }
-    while (total > avail) {
-      for (i = n - 1; i >= 0 && cl[i] == m->sel; i--)
-        ;
-      if (i < 0)
-        break;
-      for (x = i; x < n - 1; x++) {
-        cl[x] = cl[x + 1];
-        widths[x] = widths[x + 1];
+    if (n > 0 && avail > 0) {
+      for (g = (int)pill_gap;; g--) {
+        total = -g;
+        for (i = 0; i < n; i++)
+          total += vw[i] + g;
+        if (total <= avail || g <= 0)
+          break;
       }
-      n--;
-      total = 0;
-      for (x = 0; x < n; x++)
-        total += widths[x] + g;
-    }
-    if (total > avail) {
-      if (n != 1 || cl[0] != m->sel)
-        return 0;
-      widths[0] = avail;
-      total = avail;
-    }
-    x = 0;
-    for (i = 0; i < n; i++) {
-      if (i)
-        x += g;
-      if (cells && i < max) {
-        cells[i].x = x;
-        cells[i].w = widths[i];
-        cells[i].c = cl[i];
-      }
-      x += widths[i];
-    }
-    if (ncells)
-      *ncells = n;
-    return x;
-  }
-
-  if (tab_mode == TabModeIcons) {
-    int end[TAB_CELLS];
-
-    for (g = (int)tab_icon_gap;; g--) {
-      x = lpad;
-      i = 0;
-      for (c = m->clients; c && i < TAB_CELLS; c = c->next) {
-        int iw, ih;
-
-        if (!ISVISIBLE(c))
-          continue;
-        tabicon_size(c, &iw, &ih);
-        if (!iw)
-          iw = 1; /* keep the client clickable even without any icon */
-        x += (int)iw;
-        end[i] = x; /* right edge of this cell, pill-relative */
-        if (cells && i < max) {
-          cells[i].x = x - (int)iw;
-          cells[i].w = (int)iw;
-          cells[i].c = c;
+      while (total > avail) {
+        for (i = n - 1; i >= 0 && vcl[i] == m->sel; i--)
+          ;
+        if (i < 0)
+          break;
+        for (x = i; x < n - 1; x++) {
+          vcl[x] = vcl[x + 1];
+          vw[x] = vw[x + 1];
         }
-        x += g;
-        i++;
+        n--;
+        total = 0;
+        for (x = 0; x < n; x++)
+          total += vw[x] + g;
       }
-      total = i ? end[i - 1] + lpad : 0;
-      if (total <= avail || g <= 0)
-        break;
-    }
-    while (i > 0 && end[i - 1] + lpad > avail) /* drop trailing cells */
-      i--;
-    total = i ? end[i - 1] + lpad : 0;
-    if (ncells)
-      *ncells = i;
-    return total;
-  }
+      if (total > avail) {
+        if (n != 1 || vcl[0] != m->sel)
+          n = 0;
+        else {
+          vw[0] = avail;
+          total = avail;
+        }
+      }
+      if (n > 0) {
+        tab_targetw = total;
+        for (i = 0; i < n; i++)
+          tgap[i] = i + 1 < n ? g : 0;
+      }
+    } else
+      n = 0;
+  } else if (tab_mode == TabModeIcons) {
+    for (c = m->clients; c && n < TAB_CELLS; c = c->next) {
+      int iw, ih;
 
-  for (c = m->clients; c; c = c->next)
-    if (ISVISIBLE(c))
+      if (!ISVISIBLE(c))
+        continue;
+      tabicon_size(c, &iw, &ih);
+      vcl[n] = c;
+      vw[n] = iw ? iw : 1;
       n++;
-  if (n > TAB_CELLS)
-    n = TAB_CELLS;
-  if (n <= 0)
-    return 0;
-
-  /* the nominal width is a character count so it tracks the font */
-  want = tab_width * drw_fontset_getwidth(drw, " ") + lrpad;
-  mode = tab_size == TabFill    ? BarCellsFill
-         : tab_size == TabFixed ? BarCellsFixed
-                               : BarCellsFit;
-  total = bar_cells(want, n, avail, (int)pill_gap, mode, widths, TAB_CELLS);
-
-  x = 0;
-  i = 0;
-  for (c = m->clients; c && i < n; c = c->next) {
-    if (!ISVISIBLE(c))
-      continue;
-    if (x + widths[i] > avail) /* TabFixed overflow: drop what does not fit */
-      break;
-    if (cells && i < max) {
-      cells[i].x = x;
-      cells[i].w = widths[i];
-      cells[i].c = c;
     }
-    x += widths[i] + (int)pill_gap;
-    i++;
-  }
-  if (i < n)
-    total = x; /* truncated: the row is only what fits */
-  if (ncells)
-    *ncells = i;
-  return total;
-}
+    if (n > 0 && avail > 0) {
+      for (g = (int)tab_icon_gap;; g--) {
+        x = lpad;
+        for (i = 0; i < n; i++) {
+          x += vw[i];
+          end[i] = x;
+          x += g;
+        }
+        total = end[n - 1] + lpad;
+        if (total <= avail || g <= 0)
+          break;
+      }
+      while (n > 0 && end[n - 1] + lpad > avail)
+        n--;
+      if (n > 0) {
+        tab_targetw = end[n - 1] + lpad;
+        for (i = 0; i < n; i++)
+          tgap[i] = i + 1 < n ? g : 0;
+      }
+    } else
+      n = 0;
+  } else {
+    for (c = m->clients; c && n < TAB_CELLS; c = c->next)
+      if (ISVISIBLE(c))
+        vcl[n++] = c;
+    if (n > 0 && avail > 0) {
+      int n0 = n, ttotal;
 
+      want = tab_width * drw_fontset_getwidth(drw, " ") + lrpad;
+      mode = tab_size == TabFill    ? BarCellsFill
+             : tab_size == TabFixed ? BarCellsFixed
+                                    : BarCellsFit;
+      ttotal = bar_cells(want, n0, avail, (int)pill_gap, mode, vw, TAB_CELLS);
+      x = 0;
+      for (i = 0; i < n0; i++) {
+        if (x + vw[i] > avail)
+          break;
+        x += vw[i] + (int)pill_gap;
+      }
+      n = i;
+      tab_targetw = i < n0 ? x : ttotal;
+      if (n == 0)
+        tab_targetw = 0;
+      for (i = 0; i < n; i++)
+        tgap[i] = (int)pill_gap;
+    } else
+      n = 0;
+  }
+
+  {
+    TabEnt ents[PILL_RECS + TAB_CELLS];
+    int ne = 0;
+
+    for (i = 0; i < n; i++) {
+      PillRec *r = pillrec_get(m, PW_TAB, vcl[i], 0, vw[i], tgap[i]);
+
+      r->order = i;
+      ents[ne].r = r;
+      ents[ne].ghost = 0;
+      ents[ne].blank = 0;
+      ents[ne].order = i;
+      ne++;
+    }
+    for (c = m->clients; c; c = c->next) {
+      PillRec *r;
+      int in = 0;
+
+      for (i = 0; i < n; i++)
+        if (vcl[i] == c) {
+          in = 1;
+          break;
+        }
+      if (in || !(r = pillrec_find(m, PW_TAB, c, 0)))
+        continue;
+      pillrec_update(m, r, 0, 0);
+      if (ne < (int)LENGTH(ents)) {
+        ents[ne].r = r;
+        ents[ne].ghost = 1;
+        ents[ne].blank = 0;
+        ents[ne].order = r->order;
+        ne++;
+      }
+    }
+    /* closing clients keep a blank shrinking tail in their old tab order */
+    for (j = 0; j < PILL_RECS; j++) {
+      PillRec *r = &m->pills[j];
+      int alive = 0;
+
+      if (!r->used || r->kind != PW_TAB)
+        continue;
+      for (c = m->clients; c; c = c->next)
+        if (r->ptr == c) {
+          alive = 1;
+          break;
+        }
+      if (alive || (r->pw.cur <= 0 && r->pw.gap_cur <= 0))
+        continue;
+      pillrec_update(m, r, 0, 0);
+      if (ne < (int)LENGTH(ents)) {
+        ents[ne].r = r;
+        ents[ne].ghost = 1;
+        ents[ne].blank = 1;
+        ents[ne].order = r->order;
+        ne++;
+      }
+    }
+    for (i = 1; i < ne; i++) {
+      int k = i;
+      while (k > 0 &&
+             (ents[k - 1].order > ents[k].order ||
+              (ents[k - 1].order == ents[k].order &&
+               ents[k - 1].ghost < ents[k].ghost))) {
+        k--;
+      }
+      if (k != i) {
+        TabEnt tmp = ents[i];
+
+        for (j = i; j > k; j--)
+          ents[j] = ents[j - 1];
+        ents[k] = tmp;
+      }
+    }
+    x = tab_mode == TabModeIcons ? lpad : 0;
+    any = 0;
+    for (i = 0; i < ne; i++) {
+      PillW *pw = &ents[i].r->pw;
+
+      if (pw->cur > 0) {
+        if (!ents[i].blank) {
+          if (cells && nc < max) {
+            cells[nc].x = x;
+            cells[nc].w = pw->cur;
+            cells[nc].c = (Client *)ents[i].r->ptr;
+          }
+          nc++;
+        }
+      }
+      if (pw->cur > 0 || pw->gap_cur > 0)
+        any = 1;
+      x += pw->cur + pw->gap_cur;
+    }
+  }
+  if (ncells)
+    *ncells = nc;
+  if (tab_mode == TabModeIcons)
+    return any ? x + lpad : 0;
+  return x;
+}
 /* ---- tab icon ----------------------------------------------------------
  * Clients without _NET_WM_ICON have no picture to show. The PNG named by
  * tab_icon_path is loaded once as a coverage mask and tinted with the scheme's
@@ -3437,9 +3745,11 @@ static Clr *tabpaint_scheme(Client *c, int selw, int *scm) {
 static void tabpaint(Monitor *m, int x, int w, Client *c) {
   int scm, selw, tw = 0, cx;
   int boxw = drw->fonts->h / 6 + 2;
-  int icononly;
+  int icononly, cap;
   char text[256];
 
+  if (w <= 0)
+    return;
   selw = tabselmix(m, c);
   icononly = tab_mode == TabModeIconTitleActive && selw < ANIM_SCALE / 2;
   drw_setscheme(drw, tabpaint_scheme(c, selw, &scm));
@@ -3447,18 +3757,16 @@ static void tabpaint(Monitor *m, int x, int w, Client *c) {
     template_expand(tab_text, tab_placeholder, c, text, sizeof(text));
     tw = TEXTW(text) - lrpad;
   }
-
-  /* content area: the rounded-cap branch insets it by the cap radius;
-     icon+text are centred inside it, minpad is the left stop. Flat draws
-     full-bleed with no caps or outline. */
-  int cap = pillr > 0 && !flatbar;
+  drawr = (!flatbar && pillr > 0 && w > 2 * pillr) ? pillr : 0;
+  cap = drawr > 0;
+  drw_clip(drw, x, 0, (unsigned int)w, bh);
   {
-    int cxx = x + (cap ? pillr : 0);
-    int contentw = MAX(w - (cap ? pillr * 2 : 0), 0);
+    int cxx = x + (cap ? drawr : 0);
+    int contentw = MAX(w - (cap ? drawr * 2 : 0), 0);
     int minpad = cap ? 0 : (int)lpad;
 
     if (cap)
-      drw_rounded(drw, x, 0, bh, pillr, RoundedLeft);
+      drw_rounded(drw, x, 0, bh, drawr, RoundedLeft);
     Picture ic = None;
     unsigned int iw = 0, ih = 0;
 
@@ -3477,8 +3785,12 @@ static void tabpaint(Monitor *m, int x, int w, Client *c) {
       drw_text(drw, cxx, 0, contentw, bh, cx, text, 0, 0);
     }
     if (cap)
-      drw_rounded(drw, x + w - pillr, 0, bh, pillr, RoundedRight);
+      drw_rounded(drw, x + w - drawr, 0, bh, drawr, RoundedRight);
   }
+  if (c->isfloating)
+    drw_rect(drw, x + w - (cap ? drawr : 0) - boxw, (int)bar_borderpx + 1,
+             boxw, boxw, c->isfixed, 0);
+  drw_unclip(drw);
   if (!flatbar) {
     if (selw > 0)
       drawtabborder(x, w, NULL);
@@ -3486,19 +3798,15 @@ static void tabpaint(Monitor *m, int x, int w, Client *c) {
       drawtabborder(x, w, scheme[SchemeTabIcons]);
   }
 
-  // floating marker: top-right corner of the pill
-  if (c->isfloating)
-    drw_rect(drw, x + w - (cap ? pillr : 0) - boxw, (int)bar_borderpx + 1,
-             boxw, boxw, c->isfixed, 0);
-
   addslot(m, x, w, ClkWinTitle, (Arg){.v = c});
 }
 
 /* paint a row laid out by tablayout() at x0 */
-static void tabdraw(Monitor *m, int x0, const TabCell *cells, int ncells) {
+static void tabdraw(Monitor *m, int x0, const TabCell *cells, int ncells,
+                    int roww) {
   int i;
 
-  if (ncells <= 0)
+  if (ncells <= 0 && tab_mode != TabModeIcons)
     return;
 
   if (tab_mode != TabModeIcons) { /* one pill per client */
@@ -3510,20 +3818,21 @@ static void tabdraw(Monitor *m, int x0, const TabCell *cells, int ncells) {
   /* one pill shared by every icon, painted in SchemeTabIcons: tab_mark decides
      what marks the current window (a stroke, the dots, or nothing). Edge pads
      are lpad like the text pills; the border is drawn for square pills too,
-     only the rounded caps are gated on pillr. */
+     only the rounded caps are gated on drawr. */
   {
-    int pillw = cells[ncells - 1].x + cells[ncells - 1].w + lpad;
+    int pillw = roww;
 
+    drawr = (!flatbar && pillr > 0 && pillw > 2 * pillr) ? pillr : 0;
     drw_setscheme(drw, scheme[SchemeTabIcons]);
     drw_rect(drw, x0, 0, (unsigned int)pillw, bh, 1, 1);
     if (!flatbar) {
-      if (pillr > 0) {
+      if (drawr > 0) {
         drw_setscheme(drw, scheme[SchemeEmpty]);
-        drw_rect(drw, x0, 0, pillr, bh, 1, 0);
-        drw_rect(drw, x0 + pillw - pillr, 0, pillr, bh, 1, 0);
+        drw_rect(drw, x0, 0, drawr, bh, 1, 0);
+        drw_rect(drw, x0 + pillw - drawr, 0, drawr, bh, 1, 0);
         drw_setscheme(drw, scheme[SchemeTabIcons]);
-        drw_rounded(drw, x0, 0, bh, pillr, RoundedLeft);
-        drw_rounded(drw, x0 + pillw - pillr, 0, bh, pillr, RoundedRight);
+        drw_rounded(drw, x0, 0, bh, drawr, RoundedLeft);
+        drw_rounded(drw, x0 + pillw - drawr, 0, bh, drawr, RoundedRight);
       }
       drawtabborder(x0, pillw, NULL);
     }
@@ -3537,16 +3846,14 @@ static void tabdraw(Monitor *m, int x0, const TabCell *cells, int ncells) {
     int cx = x0 + cells[i].x;
     int rmax = tabmarkr();
     int gap = rmax > 0 ? 1 : 0;
-    int total, top;
+    int total, top, sw;
 
     tabicon_get(c, scm, &ic, &iw, &ih);
-    /* the dot's room is reserved for every cell so the icons stay aligned;
-       bar_tabdotroom() is what tabiconsize() shrank the icon by, so the icon
-       and its dot always fit the row together */
     total = (int)ih + bar_tabdotroom(rmax);
     top = (bh - total) / 2;
     if (top < 0)
       top = 0;
+    drw_clip(drw, cx, 0, (unsigned int)MAX(cells[i].w, 0), bh);
 
     if (tab_mark == TabMarkDot) {
       int dotx = cx + cells[i].w / 2;
@@ -3564,11 +3871,12 @@ static void tabdraw(Monitor *m, int x0, const TabCell *cells, int ncells) {
                         tab_icon_stroke_mix);
       drw_pic(drw, ix, top, iw, ih, ic);
     }
-    /* the gap after a cell belongs to it, so clicks tile the pill */
-    addslot(m, cx, cells[i].w + (int)tab_icon_gap, ClkWinTitle, (Arg){.v = c});
+    drw_unclip(drw);
+    sw = (i + 1 < ncells) ? cells[i + 1].x - cells[i].x
+                          : cells[i].w + lpad;
+    addslot(m, cx, sw, ClkWinTitle, (Arg){.v = c});
   }
 }
-
 #if HOVER_PREVIEWS
 /* re-arm or dismiss the hover state from the pointer position: a client
    tab; called from enter- and motion-notify */
@@ -7239,9 +7547,10 @@ static int status_block_width(int i) {
    break between them. Fills scells with each drawn block's offset and width
    so a click maps back to its id; unlike the old per-array pills there is no
    trailing gap, the bar-level gap between pills covers separation. */
-static void statuspills_buildrun(const BarItem *items, size_t k, size_t n) {
+static void statuspills_buildrun(Monitor *mon, const BarItem *items, size_t k,
+                                 size_t n) {
   BarPillCell cells[MAX_STBLOCKS];
-  int tmp[MAX_STBLOCKS + 1], t = 0, i, m;
+  int tmp[MAX_STBLOCKS + 1], t = 0, i, mc;
   size_t j;
 
   pbuf[0] = '\0';
@@ -7249,6 +7558,7 @@ static void statuspills_buildrun(const BarItem *items, size_t k, size_t n) {
   nspills = 0;
   spillidx = 0;
   stpills_w = 0;
+  stpills_tw = 0;
   for (j = 0; j < n && t < MAX_STBLOCKS; j++)
     if (items[k + j].mod == BarStatus)
       tmp[t++] = items[k + j].id;
@@ -7256,11 +7566,28 @@ static void statuspills_buildrun(const BarItem *items, size_t k, size_t n) {
     return; /* no status items: nothing to build */
   tmp[t] = StPillEnd;
 
-  m = bar_pills(stbuf, stblocks, nstblocks, tmp, pbuf, sizeof pbuf, cells,
-                MAX_STBLOCKS);
-  for (i = 0; i < m; i++) {
+  mc = bar_pills(stbuf, stblocks, nstblocks, tmp, pbuf, sizeof pbuf, cells,
+                 MAX_STBLOCKS);
+  for (i = 0; i < mc; i++) {
+    const BarItem *it = &items[k];
+    unsigned int id = stblocks[cells[i].block].id;
     int bw = status_block_width(cells[i].block);
-    int gap = (cells[i].gap && i + 1 < m) ? (int)pill_gap : 0;
+    int gap = (cells[i].gap && i + 1 < mc) ? (int)pill_gap : 0;
+    int cw, cg;
+    PillRec *r;
+
+    for (j = 0; j < n; j++)
+      if (items[k + j].mod == BarStatus && items[k + j].id == (int)id) {
+        it = &items[k + j];
+        break;
+      }
+    r = pillrec_get(mon, PW_STATUS, it, 0, bw, gap);
+    cw = r->pw.cur;
+    cg = r->pw.gap_cur;
+    if (cw < 0)
+      cw = 0;
+    if (cg < 0)
+      cg = 0;
 
     /* a cell that follows a pill's last one opens the next pill */
     if (nspills < MAX_STBLOCKS && (i == 0 || cells[i - 1].gap)) {
@@ -7268,28 +7595,27 @@ static void statuspills_buildrun(const BarItem *items, size_t k, size_t n) {
       nspills++;
     }
     if (nspills > 0)
-      spills[nspills - 1].w += bw;
+      spills[nspills - 1].w += cw;
     if (nscells < MAX_STBLOCKS) {
-      scells[nscells].id = stblocks[cells[i].block].id;
+      scells[nscells].id = id;
       scells[nscells].x = stpills_w;
-      scells[nscells].w = bw + gap;
+      scells[nscells].w = cw;
       scells[nscells].poff = cells[i].poff;
-      scells[nscells].gap = gap ? 1 : 0;
       scells[nscells].blk = cells[i].block;
       nscells++;
     }
-    stpills_w += bw + gap;
+    stpills_w += cw + cg;
+    stpills_tw += bw + gap;
   }
 }
 
 /* drawn width of one run's status items; measuring builds, so it always
    agrees with what drawstatusseg will draw */
-static int runstatuswidth(const BarItem *items, size_t k, size_t n) {
+static int runstatuswidth(Monitor *m, const BarItem *items, size_t k, size_t n) {
   statusparse(stext);
-  statuspills_buildrun(items, k, n);
+  statuspills_buildrun(m, items, k, n);
   return stpills_w;
 }
-
 /* drawn width of one NUL-terminated status2d run (a single block): text
    widths plus the 'f' and PILL_CLOSE advances, colours and rects advance nothing */
 static int status2d_runwidth(char *s) {
@@ -7700,6 +8026,7 @@ static void toggletabmode(const Arg *arg, unsigned int event) {
     m->tabanim_from = NULL;
     m->tabanim_seen = NULL;
     anim_stop(&m->tabanim);
+    pillanim_reset(m);
     for (c = m->clients; c; c = c->next)
       updateicon(c);
   }
@@ -7869,6 +8196,7 @@ void toggleview(const Arg *arg, unsigned int event) {
 
     /* apply settings for this view */
     applypertag(selmon);
+    pillview_reset(selmon);
 
     if (selmon->showbar != selmon->pertag->showbars[selmon->pertag->curtag])
       togglebar(NULL, event);
@@ -8070,6 +8398,7 @@ void updatebarpos(Monitor *m) {
     m->wy = m->topbar ? m->wy + bh + vp : m->wy;
   } else
     m->by = -bh - vp;
+  pillanim_reset(m);
 }
 
 /* Primary tag index for EWMH desktop mapping (DESKTOP <-> tag).
@@ -8669,6 +8998,7 @@ static void updatewindowcolors(void) {
 
 /* SIGUSR1: reload X resources and rebuild color schemes without a restart */
 static void reloadtheme(void) {
+  Monitor *m;
 #if HOVER_PREVIEWS
   hoverhide();
 #endif
@@ -8677,6 +9007,9 @@ static void reloadtheme(void) {
   reloadcursors();
   initschemes();
   drw_setscheme(drw, scheme[SchemeNorm]);
+  for (m = mons; m; m = m->next)
+    pillanim_reset(m);
+  baranim_next = 0;
   if (framedrw)
     drw_setscheme(framedrw, winscheme[SchemeNorm]);
 #if HOVER_PREVIEWS
@@ -8920,6 +9253,7 @@ void view(const Arg *arg, unsigned int event) {
   }
 
   applypertag(selmon);
+  pillview_reset(selmon);
 
   if (selmon->showbar != selmon->pertag->showbars[selmon->pertag->curtag])
     togglebar(NULL, event);

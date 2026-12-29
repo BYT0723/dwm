@@ -66,6 +66,64 @@ static void mix(void) {
         "mixbyte masks end: got %lu", anim_mixbyte(0x1ff, 0x123, 256));
 }
 
+static void pillw(void) {
+  PillW p;
+
+  pillw_snap(&p, 40, 6);
+  CHECK(!pillw_running(&p), "snapped width idle");
+  CHECK(p.cur == 40 && p.gap_cur == 6, "snap values: %d %d", p.cur,
+        p.gap_cur);
+
+  pillw_set(&p, 80, 0, 1000, 100);
+  CHECK(pillw_running(&p), "target change starts animation");
+  pillw_update(&p, 1050);
+  CHECK(p.cur > 40 && p.cur < 80, "mid width: %d", p.cur);
+  CHECK(p.gap_cur > 0 && p.gap_cur < 6, "mid gap: %d", p.gap_cur);
+
+  {
+    int before = p.cur;
+    pillw_set(&p, 80, 0, 1050, 100);
+    CHECK(p.cur == before, "same target keeps current frame: %d", p.cur);
+    CHECK(pillw_running(&p), "same target keeps running");
+  }
+
+  pillw_set(&p, 10, 6, 1050, 100);
+  {
+    int before = p.cur;
+    CHECK(before > 40 && before < 80, "retarget starts at current: %d", before);
+    pillw_update(&p, 1050);
+    CHECK(p.cur == before, "retarget frame starts from current: %d", p.cur);
+  }
+  pillw_update(&p, 1100);
+  CHECK(p.cur > 10 && p.cur < 80, "retarget midpoint: %d", p.cur);
+  CHECK(pillw_running(&p), "retarget midpoint running");
+  pillw_update(&p, 1150);
+  CHECK(!pillw_running(&p), "retarget finished");
+  CHECK(p.cur == 10 && p.gap_cur == 6, "retarget exact: %d %d", p.cur,
+        p.gap_cur);
+
+  pillw_set(&p, 50, 0, 2000, 0);
+  CHECK(!pillw_running(&p) && p.cur == 50 && p.gap_cur == 0,
+        "zero duration snaps: %d %d", p.cur, p.gap_cur);
+
+  /* a new segment appears from zero and departs back to zero */
+  pillw_snap(&p, 0, 0);
+  pillw_set(&p, 40, 6, 3000, 100);
+  pillw_update(&p, 3050);
+  CHECK(p.cur > 0 && p.cur < 40, "appearing width: %d", p.cur);
+  CHECK(p.gap_cur > 0 && p.gap_cur < 6, "appearing gap: %d", p.gap_cur);
+  pillw_update(&p, 3200);
+  CHECK(p.cur == 40 && p.gap_cur == 6, "appeared exact: %d %d", p.cur,
+        p.gap_cur);
+  pillw_set(&p, 0, 0, 3300, 100);
+  pillw_update(&p, 3350);
+  CHECK(p.cur > 0 && p.cur < 40, "departing width: %d", p.cur);
+  CHECK(p.gap_cur > 0 && p.gap_cur < 6, "departing gap: %d", p.gap_cur);
+  pillw_update(&p, 3500);
+  CHECK(!pillw_running(&p) && p.cur == 0 && p.gap_cur == 0,
+        "departed exact: %d %d", p.cur, p.gap_cur);
+}
+
 static void state(void) {
   Anim a;
 
@@ -97,6 +155,7 @@ static void state(void) {
 int main(void) {
   ease();
   mix();
+  pillw();
   state();
 
   printf("%s: %d checks, %d failures\n", failures ? "FAILED" : "ok", checks,

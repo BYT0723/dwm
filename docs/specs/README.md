@@ -22,6 +22,7 @@ is missing from this index.
 | [SPEC-hide-vacant-tags.md](SPEC-hide-vacant-tags.md) | implemented | `policy_hide_vacant_tags`; the fork now defaults it to `1`, the spec describes the original `0` behaviour. |
 | [SPEC-mfact-cfact-presets.md](SPEC-mfact-cfact-presets.md) | implemented | niri-style preset cycling for `mfact` (`Mod+r`) and `cfact` (`Mod+Shift+r`). |
 | [SPEC-net-stacked.md](SPEC-net-stacked.md) | implemented | Network RX/TX pill stacked into two small rows (`stacked_fontsize`). |
+| [SPEC-pill-width-anim.md](SPEC-pill-width-anim.md) | implemented | All bar pill/segment width changes ease over `pill_anim_ms` with one width layout source; flatbar snaps widths while keeping tab/tag focus animation. |
 | [SPEC-preview-option.md](SPEC-preview-option.md) | implemented | Previews were an off-by-default switch; it became `hover_previews` at runtime, then compile-time `HOVER_PREVIEWS` (default 0). Tag hover previews were later removed; `HOVER_PREVIEWS` now gates hidden-client snapshots and the client-tab tooltip. |
 | [SPEC-rofi-windows-by-tag.md](SPEC-rofi-windows-by-tag.md) | superseded | rofi window list grouped by tag; the `Mod+w` binding and its scripts were removed, kept as history. |
 | [SPEC-show-desktop-hold.md](SPEC-show-desktop-hold.md) | superseded | Hold `Mod+Shift+d` to hide every visible client and restore on release; replaced by [SPEC-desktop-toggle.md](SPEC-desktop-toggle.md). |

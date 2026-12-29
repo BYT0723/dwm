@@ -30,6 +30,8 @@ typedef struct {
   GC gc;
   Clr *scheme;
   Fnt *fonts;
+  int clipped;
+  XRectangle clip;
 } Drw;
 
 /* Drawable abstraction */
@@ -62,6 +64,8 @@ void drw_cur_free(Drw *drw, Cur *cursor);
 /* Drawing context manipulation */
 void drw_setfontset(Drw *drw, Fnt *set);
 void drw_setscheme(Drw *drw, Clr *scm);
+void drw_clip(Drw *drw, int x, int y, unsigned int w, unsigned int h);
+void drw_unclip(Drw *drw);
 
 Picture drw_picture_create_resized(Drw *drw, char *src, unsigned int src_w,
                                    unsigned int src_h, unsigned int dst_w,

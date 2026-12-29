@@ -23,6 +23,18 @@ void anim_stop(Anim *a);
 void anim_update(Anim *a, uint64_t now);
 int anim_running(const Anim *a);
 int anim_mix(int a, int b, int pct);
+
+/* one bar segment's animated width and the gap before it */
+typedef struct {
+  Anim a;
+  int from, to, cur;
+  int gap_from, gap_to, gap_cur;
+} PillW;
+
+void pillw_snap(PillW *p, int w, int gap);
+void pillw_set(PillW *p, int w, int gap, uint64_t now, unsigned int ms);
+void pillw_update(PillW *p, uint64_t now);
+int pillw_running(const PillW *p);
 unsigned long anim_mixbyte(unsigned long a, unsigned long b, int pct);
 
 #endif /* ANIM_H */

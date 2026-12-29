@@ -88,6 +88,9 @@ void drw_resize(Drw *drw, unsigned int w, unsigned int h) {
 
   drw->w = w;
   drw->h = h;
+  if (drw->gc)
+    XSetClipMask(drw->dpy, drw->gc, None);
+  drw->clipped = 0;
   if (drw->picture)
     XRenderFreePicture(drw->dpy, drw->picture);
   if (drw->drawable)
@@ -260,6 +263,31 @@ void drw_setfontset(Drw *drw, Fnt *set) {
 void drw_setscheme(Drw *drw, Clr *scm) {
   if (drw)
     drw->scheme = scm;
+}
+
+void drw_clip(Drw *drw, int x, int y, unsigned int w, unsigned int h) {
+  if (!drw)
+    return;
+  drw->clip.x = (short)x;
+  drw->clip.y = (short)y;
+  drw->clip.width = (unsigned short)w;
+  drw->clip.height = (unsigned short)h;
+  drw->clipped = 1;
+  XSetClipRectangles(drw->dpy, drw->gc, 0, 0, &drw->clip, 1, Unsorted);
+  XRenderSetPictureClipRectangles(drw->dpy, drw->picture, 0, 0, &drw->clip,
+                                  1);
+}
+
+void drw_unclip(Drw *drw) {
+  XRenderPictureAttributes pa = {0};
+
+  if (!drw || !drw->clipped)
+    return;
+  drw->clipped = 0;
+  XSetClipMask(drw->dpy, drw->gc, None);
+  pa.clip_mask = None;
+  XRenderChangePicture(drw->dpy, drw->picture,
+                       CPClipMask | CPClipXOrigin | CPClipYOrigin, &pa);
 }
 
 /* upload raw ARGB32 data as a Picture via a temporary pixmap */
@@ -689,6 +717,8 @@ int drw_text(Drw *drw, int x, int y, unsigned int w, unsigned int h, unsigned in
       x += lpad;
     XFillRectangle(drw->dpy, drw->drawable, drw->gc, x, y, skip_pad?w-lpad:w, h);
     d = XftDrawCreate(drw->dpy, drw->drawable, drw->visual, drw->cmap);
+    if (drw->clipped)
+      XftDrawSetClipRectangles(d, 0, 0, &drw->clip, 1);
     if (!skip_pad)
       x += lpad;
     w -= lpad;
@@ -880,6 +910,7 @@ void drw_map(Drw *drw, Window win, int x, int y, unsigned int w,
   if (!drw)
     return;
 
+  drw_unclip(drw);
   XCopyArea(drw->dpy, drw->drawable, win, drw->gc, x, y, w, h, x, y);
   XSync(drw->dpy, False);
 }

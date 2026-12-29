@@ -10,7 +10,7 @@ Status: implemented
    这样默认模式下按一次 `Mod+Shift+b` 仍进入 `TabModeIconTitle`，现有
    `tab-icon-stroke-check.sh` / `dwm-smoke.sh` 的行为不变。
 3. `tab_width` 同时作为活动 pill 的固定宽度（字符数口径）；`tab_size` 仍只属于
-   `TabModeIconTitle`。`tab_anim_ms`（默认 140，0 = 关闭）只控制
+   `TabModeIconTitle`。`pill_anim_ms`（默认 140，0 = 关闭）只控制
    `TabModeIconTitleActive` 的焦点过渡时长。
 4. 焦点变化导致整行 reflow（活动 pill 展开、上一个收起、中区重新居中）是
    该样式可接受的代价；不实现「展开不改变总布局」的复杂方案。
@@ -68,10 +68,10 @@ pill，只有当前窗口的 pill 展开为 icon + 标题，其余窗口只显�
 
 ### 焦点过渡动效
 - `TabModeIconTitleActive` 下焦点切换时，旧活动 pill 与旧非活动 pill 的宽度
-  按 cubic ease-out 在 `tab_anim_ms` 毫秒内插值到新布局：旧活动 pill 收窄，
+  按 cubic ease-out 在 `pill_anim_ms` 毫秒内插值到新布局：旧活动 pill 收窄，
   新活动 pill 展开并平移；颜色与内容（icon+title ↔ 仅 icon）同步过渡。
 - 每帧由 `run()` 的 poll timeout 驱动重绘（约 16ms 一帧），空闲时无定时器、
-  零额外 CPU；`tab_anim_ms = 0` 时立即切换，无动画。
+  零额外 CPU；`pill_anim_ms = 0` 时立即切换，无动画。
 - 测量与绘制使用同一份缓存的动画进度，槽位（slot）随每帧几何更新；动画期间
   切换模式、删除 client 会清理动画引用，避免悬空指针。
 
@@ -99,7 +99,7 @@ pill，只有当前窗口的 pill 展开为 icon + 标题，其余窗口只显�
   `tabpaint()` 的 icon+text，非活动 icon-only）；`toggletabmode()` 三态循环；
   tab 专用动画状态、几何/颜色插值与帧调度留在 `tabanim_*` / `tabcellw()` /
   `tabselmix()` / `tabmixclr()` 中。
-- `config.h` → `TabMode` 枚举、默认值、`tab_anim_ms` 与注释（说明新样式的
+- `config.h` → `TabMode` 枚举、默认值、`pill_anim_ms` 与注释（说明新样式的
   宽度与动画口径）。
 - `README.md` → Tab modes 与 Configuration 段落补充第三种模式。
 - `tests/tab-active-title-check.sh` → 新增 X 截图回归脚本；`Makefile` 的
@@ -126,7 +126,7 @@ pill，只有当前窗口的 pill 展开为 icon + 标题，其余窗口只显�
 - Always: 只新增第三个 `TabMode` 及其绘制/布局/测试/文档；测量与绘制共用
   `tablayout()`；保持 `TabModeIcons`、`TabModeIconTitle` 的现有行为与
   `tab_mark` / `tab_size` 语义不变。
-- Ask first: 新增超出 `tab_width` / `tab_anim_ms` 的配置项；改变默认
+- Ask first: 新增超出 `tab_width` / `pill_anim_ms` 的配置项；改变默认
   `tab_mode`；改 `toggletabmode` 循环顺序到会破坏现有测试的路径。
 - Never: 改图标加载/缓存、hover 预览逻辑、标签栏/Systray/状态栏；
   改 `TabModeIcons` 的共享 pill 绘制；不顺手改格式或无关行；不直推
@@ -138,7 +138,7 @@ pill，只有当前窗口的 pill 展开为 icon + 标题，其余窗口只显�
       只显示 icon 并保留可点击的最小宽度。
 - [x] 焦点切换后展开态跟随；溢出时活动 client 不被丢弃，测量与绘制几何
       一致。
-- [x] 焦点切换按 `tab_anim_ms` 平滑过渡；设为 0 时立即切换；空闲时无动画
+- [x] 焦点切换按 `pill_anim_ms` 平滑过渡；设为 0 时立即切换；空闲时无动画
       定时器。
 - [x] `TabModeIcons` / `TabModeIconTitle` 回归测试全绿，默认模式仍为
       `TabModeIcons`。
