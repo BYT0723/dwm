@@ -8,7 +8,7 @@
  *   managed   map the window first (dwm manages it), then dock, stay alive
  *   tray      dock the tray selection owner itself
  *   root      dock the root window
- *   zero      dock a 0x0 window
+ *   vanished  dock a window destroyed before the request
  *   normal    dock a plain icon and exit
  */
 #include <X11/Xatom.h>
@@ -79,8 +79,10 @@ int main(int argc, char **argv) {
   } else if (!strcmp(argv[2], "root")) {
     dock(tray, DefaultRootWindow(dpy));
     sleep(1);
-  } else if (!strcmp(argv[2], "zero")) {
-    win = mkwin(0, 0, 0);
+  } else if (!strcmp(argv[2], "vanished")) {
+    win = mkwin(1, 1, 0);
+    XDestroyWindow(dpy, win);
+    XSync(dpy, False);
     dock(tray, win);
     sleep(1);
   } else if (!strcmp(argv[2], "normal")) {

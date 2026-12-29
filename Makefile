@@ -9,9 +9,10 @@ OBJ = ${SRC:.c=.o}
 all: dwm
 
 .c.o:
-	${CC} -c ${CFLAGS} $<
+	${CC} -c ${CFLAGS} -MMD -MP $<
 
 ${OBJ}: config.h config.mk status-ids.h
+-include ${OBJ:.o=.d}
 
 dwm: ${OBJ}
 	${CC} -o $@ ${OBJ} ${LDFLAGS}
@@ -46,7 +47,7 @@ test: tests/anim_test tests/barparse_test tests/deskicon_test tests/xsettings_te
 
 # X regression checks: each script owns its Xvfb display (passed as $1, one
 # unique display per script) and tears it down itself, so a plain serial loop
-# is enough. Displays :60-:84 are reserved here; keep smoke (:97) out of it.
+# is enough. check-x uses displays :60-:84; smoke uses :85-:99.
 check-x: dwm
 	@set -e; \
 	i=60; \
@@ -67,24 +68,21 @@ check-x: dwm
 # end-to-end bar test on a private Xvfb display; needs Xvfb, xterm, xdotool,
 # xsetroot, xwininfo, xwd and ImageMagick (convert/compare)
 smoke: dwm
-	./tests/dwm-smoke.sh
-	./tests/icon-fallback-check.sh
-	./tests/tab-icon-stroke-check.sh
-	./tests/tab-halo-anim-check.sh
-	./tests/tab-active-title-check.sh
-	./tests/check-status-graphics-pill.sh
-	./tests/systray-monitor-check.sh
-	./tests/systray-guards-check.sh
-	./tests/systray-icon-size-check.sh
-	./tests/systray-manager-check.sh
-	./tests/systray-fold-check.sh
-	./tests/bar-slot-budget-check.sh
-	./tests/hot-restart-check.sh
-	./tests/usr1-reload-check.sh
-	./tests/ewmh-state-check.sh
+	@set -e; \
+	i=85; \
+	for t in dwm-smoke icon-fallback-check tab-icon-stroke-check \
+		tab-halo-anim-check tab-active-title-check \
+		check-status-graphics-pill systray-monitor-check \
+		systray-guards-check systray-icon-size-check \
+		systray-manager-check systray-fold-check \
+		bar-slot-budget-check hot-restart-check usr1-reload-check \
+		ewmh-state-check; do \
+		./tests/$$t.sh ":$$i"; \
+		i=$$((i + 1)); \
+	done
 
 clean:
-	rm -f dwm ${OBJ} status-ids.h contrib/status-ids.sh dwm-${VERSION}.tar.gz tests/anim_test tests/barparse_test tests/deskicon_test tests/xsettings_test
+	rm -f dwm ${OBJ} ${OBJ:.o=.d} status-ids.h contrib/status-ids.sh dwm-${VERSION}.tar.gz tests/anim_test tests/barparse_test tests/deskicon_test tests/xsettings_test
 
 # The tarball must be self-contained: vanitygaps.c is #included from config.h,
 # not compiled on its own, and tests/gen-status-ids.sh regenerates status-ids.h
@@ -127,17 +125,22 @@ install-ids: contrib/status-ids.sh
 	@dst='$(STATUS_IDS_DIR)'; \
 	if [ -z "$$dst" ]; then \
 		home='$(HOME)'; \
-		if [ "$$(id -u)" = 0 ] && [ -n "$${SUDO_USER:-}" ]; then home=$$(eval echo "~$${SUDO_USER}"); fi; \
+		if [ "$$(id -u)" = 0 ] && [ -n "$${SUDO_USER:-}" ]; then \
+			home=$$(getent passwd "$$SUDO_USER" | cut -d: -f6); \
+			[ -n "$$home" ] || home='$(HOME)'; \
+		fi; \
 		dst="$$home/.dwm"; \
 	fi; \
 	mkdir -p "$$dst"; \
-	if test -L "$$dst/status-ids.sh" && test "$$dst/status-ids.sh" -ef contrib/status-ids.sh 2>/dev/null; then \
-		rm -f "$$dst/status-ids.sh"; \
-	fi; \
-	if cmp -s contrib/status-ids.sh "$$dst/status-ids.sh" 2>/dev/null; then \
+	if [ ! -L "$$dst/status-ids.sh" ] && \
+		cmp -s contrib/status-ids.sh "$$dst/status-ids.sh" 2>/dev/null; then \
 		echo 'install-ids: status ids unchanged'; \
 	else \
-		cp contrib/status-ids.sh "$$dst/status-ids.sh"; \
+		tmp=$$(mktemp "$$dst/.status-ids.sh.XXXXXX") || exit 1; \
+		cp contrib/status-ids.sh "$$tmp" || { rm -f "$$tmp"; exit 1; }; \
+		chmod 644 "$$tmp"; \
+		rm -f "$$dst/status-ids.sh"; \
+		mv -f "$$tmp" "$$dst/status-ids.sh" || { rm -f "$$tmp"; exit 1; }; \
 		echo "install-ids: installed $$dst/status-ids.sh (restart the status daemon)"; \
 	fi
 

@@ -3,6 +3,7 @@
 #include "deskicon.h"
 
 #include <dirent.h>
+#include <errno.h>
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -217,12 +218,14 @@ static int component_size(const char *comp) {
     return 4096;
   if (strcasecmp(comp, "symbolic") == 0)
     return -1;
+  errno = 0;
   v = strtol(comp, &end, 10);
-  if (end == comp)
+  if (end == comp || errno == ERANGE || v <= 0)
     return 0;
   if (*end == 'x') {
+    errno = 0;
     w = strtol(end + 1, &after, 10);
-    if (after == end + 1 || w <= 0)
+    if (after == end + 1 || w <= 0 || errno == ERANGE)
       return 0;
     end = after;
     if (w < v)
@@ -236,7 +239,7 @@ static int component_size(const char *comp) {
   } else if (*end != '\0') {
     return 0;
   }
-  if (v <= 0)
+  if (v <= 0 || v > INT_MAX / scale)
     return 0;
   return (int)(v * scale);
 }

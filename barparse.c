@@ -94,7 +94,9 @@ int bar_pills(const char *src, const BarBlock *blocks, int nblocks,
     if ((bi = block_by_id(blocks, nblocks, (unsigned int)ids[i])) < 0)
       continue; /* the writer left this block out (empty or cut on portrait) */
     blen = blocks[bi].end - blocks[bi].off;
-    if (len + blen + 4 > dstlen)
+    if (ncells >= maxcells)
+      break;
+    if (len + blen + (open ? 6 : 7) > dstlen)
       break;
     if (!open) {
       dst[len++] = '^';
@@ -109,12 +111,10 @@ int bar_pills(const char *src, const BarBlock *blocks, int nblocks,
       dst[len++] = '^';
       dst[len++] = '^';
     }
-    if (ncells < maxcells) {
-      cells[ncells].block = bi;
-      cells[ncells].gap = 0;
-      cells[ncells].poff = len;
-      ncells++;
-    }
+    cells[ncells].block = bi;
+    cells[ncells].gap = 0;
+    cells[ncells].poff = len;
+    ncells++;
     memcpy(dst + len, src + blocks[bi].off, (size_t)blen);
     len += blen;
     dst[len] = '\0';

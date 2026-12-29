@@ -34,8 +34,8 @@ CFLAGS="$CFLAGS -DVERSION=\"6.6\" -DXINERAMA"
 LIBS="-L/usr/X11R6/lib -lX11 -lXinerama -lfontconfig -lXft -lXrender -lImlib2 -lXcursor"
 
 ${CC:-cc} $CFLAGS -o "$WORK/dwm" \
-  "$ROOT/barparse.c" "$ROOT/deskicon.c" "$ROOT/drw.c" "$ROOT/dwm.c" \
-  "$ROOT/util.c" "$ROOT/xsettings.c" $LIBS
+  "$ROOT/anim.c" "$ROOT/barparse.c" "$ROOT/deskicon.c" "$ROOT/drw.c" \
+  "$ROOT/dwm.c" "$ROOT/util.c" "$ROOT/xsettings.c" $LIBS
 
 export HOME="$WORK/home"
 export XDG_DATA_HOME="$WORK/xdg"
@@ -94,16 +94,27 @@ for w in $(xdotool search --class xterm | head -2); do
 done
 sleep 1
 xdotool key --clearmodifiers super+ctrl+shift+q 2>/dev/null || true
+pid=$DWMPID
 n=0
-while kill -0 "$DWMPID" 2>/dev/null && [ "$n" -lt 60 ]; do
+while kill -0 "$pid" 2>/dev/null && [ "$n" -lt 60 ]; do
   sleep 0.2
   n=$((n + 1))
 done
+if kill -0 "$pid" 2>/dev/null; then
+  echo "perf-leak: FAIL: dwm did not quit within 12s"
+  exit 1
+fi
+rc=0
+wait "$pid" || rc=$?
 DWMPID=
 sleep 0.5
 
 log=$(ls "$WORK"/asan.* 2>/dev/null | head -1 || true)
 if [ -z "$log" ]; then
+  if [ "$rc" -ne 0 ]; then
+    echo "perf-leak: FAIL: dwm exited with status $rc and no LSan report"
+    exit 1
+  fi
   echo "perf-leak: no LSan report"
   exit 0
 fi
@@ -118,7 +129,7 @@ bad=$(awk '
   inblk && /^ +#0 / { next }
   inblk && /^ +#[0-9]+ / && first {
     first = 0
-    if ($0 ~ /(dwm|drw|barparse|deskicon|util|xsettings)\.c:/) bad = 1
+    if ($0 ~ /(anim|dwm|drw|barparse|deskicon|util|xsettings)\.c:/) bad = 1
   }
   inblk && /^$/ { inblk = 0 }
   END { print bad + 0 }

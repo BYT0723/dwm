@@ -31,10 +31,28 @@ set -euo pipefail
 readonly DWM_REPO="https://github.com/BYT0723/dwm.git"
 readonly SCRIPTS_REPO="https://github.com/BYT0723/scripts.git"
 readonly CN_MIRROR="https://repo.archlinuxcn.org/\$arch"
-readonly WORKDIR="/tmp/walter-bootstrap"
+WORKDIR=""
+CLEANUP_WORKDIR=""
 # GitHub 加速镜像 — 由 --cn 参数自动设置
 # 国内用户可使用: https://ghfast.top/ 或 https://ghproxy.com/
 GH_PROXY=""
+
+cleanup_workdir() {
+	if [ -n "$CLEANUP_WORKDIR" ] && [ -n "$WORKDIR" ]; then
+		rm -rf "$WORKDIR"
+	fi
+}
+trap cleanup_workdir EXIT
+
+init_workdir() {
+	if $DRY; then
+		WORKDIR="/tmp/walter-bootstrap-dry-run"
+		return
+	fi
+	WORKDIR=$(mktemp -d -t walter-bootstrap.XXXXXX) || die "无法创建临时目录"
+	chmod 700 "$WORKDIR"
+	CLEANUP_WORKDIR=1
+}
 
 # ANSI
 readonly R='\033[0;31m' G='\033[0;32m' Y='\033[1;33m' C='\033[0;36m' B='\033[1m' N='\033[0m'
@@ -146,7 +164,7 @@ phase0() {
 	$DRY || command -v pacman &>/dev/null || die "仅支持 Arch Linux"
 
 	$DRY || sudo -v
-	$DRY || mkdir -p "$WORKDIR"
+	init_workdir
 
 	# dialog — 提供交互式 checklist UI
 	if ! command -v dialog &>/dev/null && ! $DRY; then
@@ -154,17 +172,24 @@ phase0() {
 		sudo pacman -S --noconfirm --needed dialog
 	fi
 
-	# archlinuxcn — 预编译 AUR 包 (paru, nerd-fonts, 等)
-	if ! grep -q '\[archlinuxcn\]' /etc/pacman.conf 2>/dev/null; then
-		if $DRY; then
-			echo "  [DRY] 添加 archlinuxcn 源到 /etc/pacman.conf"
-		else
-			say "启用 archlinuxcn 源"
-			echo -e "\n[archlinuxcn]\nServer = ${CN_MIRROR}" |
-				sudo tee -a /etc/pacman.conf >/dev/null
+	# archlinuxcn — 仅在 --cn 下启用，用于预编译 AUR 包 (paru 等)
+	if $CN; then
+		if ! grep -Eq '^[[:space:]]*\[archlinuxcn\][[:space:]]*$' /etc/pacman.conf 2>/dev/null; then
+			if $DRY; then
+				echo "  [DRY] 添加 archlinuxcn 源到 /etc/pacman.conf"
+			else
+				say "启用 archlinuxcn 源"
+				echo -e "\n[archlinuxcn]\nServer = ${CN_MIRROR}" |
+					sudo tee -a /etc/pacman.conf >/dev/null
+			fi
 		fi
+		if $DRY; then
+			echo "  [DRY] sudo pacman -Sy --noconfirm"
+		else
+			sudo pacman -Sy --noconfirm
+		fi
+		pkg archlinuxcn-keyring
 	fi
-	pkg archlinuxcn-keyring
 
 	# paru — AUR helper (字体包需要)
 	if ! command -v paru &>/dev/null; then
@@ -272,7 +297,7 @@ phase2() {
 	#   → 中文/日文/韩文 (CJK) 显示
 	aur noto-fonts-cjk-fontconfig
 	#   → CJK 字体 fontconfig 预设规则
-	pkg nerd-fonts-complete
+	pkg ttf-nerd-fonts-symbols
 	#   → dwm 标签栏/状态栏图标 (config.h Nerd Font icons)
 }
 
@@ -290,10 +315,15 @@ phase3() {
 	fi
 
 	if $DRY; then
-		echo "  [DRY] make -C $DWM_SRC clean install"
+		echo "  [DRY] make -C $DWM_SRC clean"
+		echo "  [DRY] make -C $DWM_SRC"
+		echo "  [DRY] sudo make -C $DWM_SRC install"
 	else
 		say "编译 dwm..."
-		make -C "$DWM_SRC" clean install
+		make -C "$DWM_SRC" clean
+		make -C "$DWM_SRC"
+		say "安装 dwm (需要 sudo)..."
+		sudo make -C "$DWM_SRC" install
 		say "dwm 安装完成 → $(command -v dwm)"
 	fi
 }
@@ -358,7 +388,10 @@ phase5() {
 
 	echo ""
 	echo "  通过: $ok   失败: $fail"
-	[ "$fail" -eq 0 ] || warn "有 $fail 项未通过，请查看上方 ✗ 标记"
+	if [ "$fail" -ne 0 ]; then
+		warn "有 $fail 项未通过，请查看上方 ✗ 标记"
+		return 1
+	fi
 }
 
 # ═══════════════════════════════════════════════════════════

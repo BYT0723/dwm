@@ -338,6 +338,7 @@ int main(void) {
     char iconsdir[4096], appsdir[4096], named[2048];
     char hero[2048], white[2048], p16[2048], p48[2048], psvg[2048];
     char inh[2048], hic[2048], pix[2048], extpng[2048], extsvg[2048];
+    char big[2048];
     const char *ilist[1];
     DeskiconSource src = {0};
 
@@ -369,6 +370,8 @@ int main(void) {
                  sizeof extpng, "x");
     fixture_file(named, "icons/ExtTheme/22x22/apps/ext.svg", extsvg,
                  sizeof extsvg, "x");
+    fixture_file(named, "icons/MyTheme/99999999999999999999@2x/apps/big.png",
+                 big, sizeof big, "x");
 
     join(file, sizeof file, appsdir, "fooapp.desktop");
     CHECK(writefile(file, "[Desktop Entry]\nIcon=foo\n"), "write fooapp");
@@ -388,6 +391,8 @@ int main(void) {
     CHECK(writefile(file, "[Desktop Entry]\nIcon=pix\n"), "write pixapp");
     join(file, sizeof file, appsdir, "extapp.desktop");
     CHECK(writefile(file, "[Desktop Entry]\nIcon=ext.svg\n"), "write extapp");
+    join(file, sizeof file, appsdir, "bigapp.desktop");
+    CHECK(writefile(file, "[Desktop Entry]\nIcon=big\n"), "write bigapp");
 
     ilist[0] = iconsdir;
     src.apps = one;
@@ -413,6 +418,8 @@ int main(void) {
     find_case("named-pixmaps", &src, "pixapp", "pixapp", pix);
     src.theme = "ExtTheme";
     find_case("named-extension", &src, "extapp", "extapp", extsvg);
+    src.theme = "MyTheme";
+    find_case("named-huge-size-dir", &src, "bigapp", "bigapp", NULL);
     src.theme = NULL;
     find_case("named-null-theme", &src, "fooapp", "fooapp", NULL);
   }

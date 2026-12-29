@@ -99,6 +99,31 @@ pills(void) {
     const int wb[] = {0}, wg[] = {1};
     pills_case("pills-dup-id", "\x01""a\x01""b", ids, "^(^a^)^", 1, wb, wg);
   }
+  { /* too little room for a complete pill emits nothing, never a bare open */
+    char sbuf[32], obuf[16];
+    BarBlock blocks[4];
+    BarPillCell cells[4];
+    const int ids[] = {1, -1};
+    int nblocks, n;
+
+    nblocks = bar_blocks("\x01""abcdef", sbuf, sizeof sbuf, blocks, 4);
+    obuf[0] = 'x';
+    n = bar_pills(sbuf, blocks, nblocks, ids, obuf, 10, cells, 4);
+    CHECK(n == 0, "pills-tiny-dst: %d cells, want 0", n);
+    CHECK(strcmp(obuf, "") == 0, "pills-tiny-dst: dst '%s'", obuf);
+  }
+  { /* full cell array stops before writing more block text */
+    char sbuf[32], obuf[64];
+    BarBlock blocks[4];
+    BarPillCell cells[4];
+    const int ids[] = {1, 0, 2, -1};
+    int nblocks, n;
+
+    nblocks = bar_blocks("\x01""a\x02""b", sbuf, sizeof sbuf, blocks, 4);
+    n = bar_pills(sbuf, blocks, nblocks, ids, obuf, sizeof obuf, cells, 1);
+    CHECK(n == 1, "pills-maxcells: %d cells, want 1", n);
+    CHECK(strcmp(obuf, "^(^a^)^") == 0, "pills-maxcells: dst '%s'", obuf);
+  }
 }
 
 /* row-break splitter: only an empty ^s^ code (s first in code, body empty)

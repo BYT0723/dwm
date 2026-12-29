@@ -86,7 +86,13 @@ static void pillw(void) {
     CHECK(p.cur == before, "same target keeps current frame: %d", p.cur);
     CHECK(pillw_running(&p), "same target keeps running");
   }
+  pillw_set(&p, 80, 0, 1050, 0, 0);
+  CHECK(!pillw_running(&p) && p.cur == 80 && p.gap_cur == 0,
+        "same target zero duration snaps: %d %d", p.cur, p.gap_cur);
 
+  pillw_snap(&p, 40, 6);
+  pillw_set(&p, 80, 0, 1000, 100, 0);
+  pillw_update(&p, 1050);
   pillw_set(&p, 10, 6, 1050, 100, 0);
   {
     int before = p.cur;

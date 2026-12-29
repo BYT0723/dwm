@@ -701,6 +701,7 @@ int drw_text(Drw *drw, int x, int y, unsigned int w, unsigned int h, unsigned in
     unsigned int idx;
   } nomatches;
   static unsigned int ellipsis_width = 0;
+  static Fnt *ellipsis_fonts;
 
   if (!drw || (render && (!drw->scheme || !w)) || !text || !drw->fonts)
     return 0;
@@ -725,8 +726,10 @@ int drw_text(Drw *drw, int x, int y, unsigned int w, unsigned int h, unsigned in
   }
 
   usedfont = drw->fonts;
-  if (!ellipsis_width && render)
+  if (render && (ellipsis_width == 0 || ellipsis_fonts != drw->fonts)) {
     ellipsis_width = drw_fontset_getwidth(drw, "...");
+    ellipsis_fonts = drw->fonts;
+  }
   while (1) {
     ew = ellipsis_len = utf8strlen = 0;
     utf8str = text;

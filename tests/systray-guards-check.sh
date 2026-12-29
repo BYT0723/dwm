@@ -49,9 +49,14 @@ stop_dwm() {
 case_survives() {
   name=$1 mode=$2
   start_dwm
-  "$WORK/probe" "$DISP" "$mode" >/dev/null 2>&1 || true
+  probe_rc=0
+  "$WORK/probe" "$DISP" "$mode" >/dev/null 2>&1 || probe_rc=$?
   sleep 0.6
-  if kill -0 "$DWMPID" 2>/dev/null; then
+  if [ "$probe_rc" -ne 0 ]; then
+    echo "FAIL: probe exited $probe_rc on $name"
+    tail -5 "$WORK/dwm.log"
+    fail=1
+  elif kill -0 "$DWMPID" 2>/dev/null; then
     echo "PASS: dwm survives $name"
   else
     echo "FAIL: dwm exited on $name"
@@ -63,7 +68,7 @@ case_survives() {
 
 case_survives "a dock of the tray window itself" tray
 case_survives "a dock of the root window" root
-case_survives "a dock of a 0x0 icon" zero
+case_survives "a dock of a vanished window" vanished
 case_survives "a normal icon dock" normal
 
 # a window mapped before its dock request is briefly managed; it must end up in

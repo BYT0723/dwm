@@ -413,7 +413,9 @@ static void pillanim_reset(Monitor *m);
 static int pillanim_active(void);
 static int drawstatusseg(Monitor *m, int x, const BarItem *items, size_t k,
                          size_t n, int first, int last);
+#if TAG_PILL_COMPACT
 static int tagswidth(Monitor *m, int occ);
+#endif
 static int tablayout(Monitor *m, int avail, TabCell *cells, int max, int *ncells);
 static int drawbarpill(Monitor *m, const BarItem *items, size_t nitems, size_t k,
                        int x, int occ, int urg);
@@ -635,6 +637,7 @@ static void updatewindowcolors(void);
 static Window traywin(void);
 static void updatesystrayicongeom(Client *i, int w, int h);
 static void updatesystrayiconstate(Client *i, XPropertyEvent *ev);
+static int xembed_flags(Window w, long *flags);
 static void updatetitle(Client *c);
 static void updatewindowtype(Client *c);
 static void updatewmhints(Client *c);
@@ -832,6 +835,8 @@ struct Pertag {
   int showbars[LENGTH(tags) + 1];      /* display bar for the current tag */
   int focusmaster[LENGTH(tags) + 1];   /* 1 = focusmaster (host centeredfloatingmaster, focused window centered), 2 = maximize (host monocle, all tiled stacked with gaps) */
   const Layout *fmlast[LENGTH(tags) + 1];  /* layout active before the first single-master mode; restored on leaving */
+  const Layout *fslast[LENGTH(tags) + 1];  /* layout active before fullscreen() hid the bar */
+  int fslast_set[LENGTH(tags) + 1];
 };
 
 /* compile-time check if all tags fit into an unsigned int bit array. */
@@ -1275,7 +1280,8 @@ void cleanupmon(Monitor *mon) {
      leaving dead icon windows and a dangling systray->mon behind. */
   if (flatbar && systray && systray->mon == mon) {
     for (ci = systray->icons; ci; ci = ci->next)
-      XReparentWindow(dpy, ci->win, root, ci->x, ci->y);
+      if (!ci->folded)
+        XReparentWindow(dpy, ci->win, root, ci->x, ci->y);
     systray->mon = NULL;
   }
   XUnmapWindow(dpy, mon->barwin);
@@ -1442,14 +1448,16 @@ void configurerequest(XEvent *e) {
   XWindowChanges wc;
 
   if ((c = wintoclient(ev->window))) {
-    if (ev->value_mask & CWBorderWidth) {
+    if (c->isfullscreen) {
+      configure(c);
+    } else if (ev->value_mask & CWBorderWidth) {
       /* the frame owns the border; the client stays borderless */
       if (c->frame != None) {
         c->bw = ev->border_width;
         XSetWindowBorderWidth(dpy, c->frame, c->bw);
         setframeextents(c);
       }
-    } else if (c->isfloating || !selmon->lt[selmon->sellt]->arrange) {
+    } else if (c->isfloating || !c->mon->lt[c->mon->sellt]->arrange) {
       m = c->mon;
       if (ev->value_mask & CWX) {
         c->oldx = c->x;
@@ -1766,23 +1774,16 @@ static int tagvisible(Monitor *m, int occ, int i) {
 }
 #endif
 
+#if TAG_PILL_COMPACT
 /* width of the visible tags */
 static int tagswidth(Monitor *m, int occ) {
-#if TAG_PILL_COMPACT
   (void)m;
   (void)occ;
   /* the left cell always reserves the widest tag text, so switching tags
      never moves the pill (nor anything after it) */
   return tagleftw() + tagdotswidth();
-#else
-  int i, w = 0;
-
-  for (i = 0; i < LENGTH(tags); i++)
-    if (tagvisible(m, occ, i))
-      w += tagtextw(i);
-  return w;
-#endif
 }
+#endif
 
 /* animated current width of one BarTags item; *target receives its settled
    width. Compact tags keep a fixed width; full tags animate each visible tag
@@ -2055,7 +2056,7 @@ static int drawtags(Monitor *m, const BarItem *item, int x, int occ, int urg,
     return x;
   for (i = 0; i < (int)LENGTH(tags); i++) {
     char text[64];
-    int cap, skip, tx, reserve;
+    int skip, tx, reserve;
 
     c = cw[i];
     if (c <= 0)
@@ -5194,8 +5195,12 @@ static unsigned int systrayrowplace(Monitor *m, int x0, int y, int mapall,
     wa.background_pixel = scheme[SchemeSystray][ColBg].pixel;
     XChangeWindowAttributes(dpy, i->win, CWBackPixel, &wa);
     XSetWindowBackgroundPixmap(dpy, i->win, ParentRelative);
-    if (mapall)
-      XMapRaised(dpy, i->win);
+    if (mapall) {
+      if (i->tags)
+        XMapRaised(dpy, i->win);
+      else
+        XUnmapWindow(dpy, i->win);
+    }
     w += systrayrowgap(&first);
     i->x = x0 + (int)w;
     i->y = y;
@@ -6342,9 +6347,11 @@ void propertynotify(XEvent *e) {
          re-sync the cached hidden flag so HIDDEN() stays accurate */
       int hid = ISHIDDENSTATE(getstate(c->win));
       if (hid != c->hidden) {
-        c->hidden = hid;
-        updateicon(c);
-        arrange(c->mon);
+        if (hid) {
+          hidewin(c);
+          arrange(c->mon);
+        } else
+          showwin(c);
         drawbars();
       }
     }
@@ -6931,13 +6938,16 @@ void setfocus(Client *c) {
             CurrentTime, 0, 0, 0);
 }
 
-static const Layout *last_layout;
 void fullscreen(const Arg *arg, unsigned int event) {
+  unsigned int tag = selmon->pertag->curtag;
+
   if (selmon->showbar) {
-    last_layout = selmon->lt[selmon->sellt];
+    selmon->pertag->fslast[tag] = selmon->lt[selmon->sellt];
+    selmon->pertag->fslast_set[tag] = 1;
     setlayout(&((Arg){.v = &layouts[2]}), KeyPressMask);
-  } else {
-    setlayout(&((Arg){.v = last_layout}), KeyPressMask);
+  } else if (selmon->pertag->fslast_set[tag]) {
+    setlayout(&((Arg){.v = selmon->pertag->fslast[tag]}), KeyPressMask);
+    selmon->pertag->fslast_set[tag] = 0;
   }
   togglebar(arg, event);
 }
@@ -8401,7 +8411,7 @@ void unmapnotify(XEvent *e) {
     /* KLUDGE! sometimes icons occasionally unmap their windows, but do
      * _not_ destroy them. We map those windows back. A folded icon whose
      * pane is closed must stay unmapped, or it would fight the pane state. */
-    if (!c->folded || (systray && systray->paneopen))
+    if (c->tags && (!c->folded || (systray && systray->paneopen)))
       XMapRaised(dpy, c->win);
     updatesystray(1);
   }
@@ -8829,7 +8839,11 @@ void systraydock(Window w) {
   c->oldbw = wa.border_width;
   c->bw = 0;
   c->isfloating = True;
-  c->tags = 1;
+  {
+    long flags;
+
+    c->tags = xembed_flags(c->win, &flags) && !(flags & XEMBED_MAPPED) ? 0 : 1;
+  }
   updatesizehints(c);
   updatesystrayicongeom(c, wa.width, wa.height);
   /* the window may still disappear between the attribute read and the dock;
@@ -9139,12 +9153,31 @@ void updatesystrayicongeom(Client *i, int w, int h) {
   i->y = (bh - 2 * bar_borderpx - newh) / 2;
 }
 
+static int xembed_flags(Window w, long *flags) {
+  int format;
+  unsigned long n, extra;
+  unsigned char *p = NULL;
+  Atom actual;
+
+  if (XGetWindowProperty(dpy, w, xatom[XembedInfo], 0L, 2L, False,
+                         AnyPropertyType, &actual, &format, &n, &extra,
+                         &p) != Success || !p)
+    return 0;
+  if (format != 32 || n < 1) {
+    XFree(p);
+    return 0;
+  }
+  *flags = *(long *)p;
+  XFree(p);
+  return 1;
+}
+
 void updatesystrayiconstate(Client *i, XPropertyEvent *ev) {
   long flags;
   int code = 0;
 
   if (!tray_show || !i || ev->atom != xatom[XembedInfo] ||
-      !(flags = getatomprop(i, xatom[XembedInfo])))
+      !xembed_flags(i->win, &flags))
     return;
 
   if ((flags & XEMBED_MAPPED) && !i->tags) {
@@ -9281,10 +9314,9 @@ void clearattention(Client *c) {
 }
 
 void updatewindowtype(Client *c) {
-  Atom state = getatomprop(c, netatom[NetWMState]);
   Atom wtype = getatomprop(c, netatom[NetWMWindowType]);
 
-  if (state == netatom[NetWMFullscreen])
+  if (hasatomprop(c, netatom[NetWMState], netatom[NetWMFullscreen]))
     setfullscreen(c, 1);
   if (wtype == netatom[NetWMWindowTypeDialog] ||
       wtype == netatom[NetWMWindowTypeSplash] ||
@@ -9298,11 +9330,17 @@ void updatewmhints(Client *c) {
   XWMHints *wmh;
 
   if ((wmh = XGetWMHints(dpy, c->win))) {
-    if (c == selmon->sel && wmh->flags & XUrgencyHint) {
+    int urgent = (wmh->flags & XUrgencyHint) ? 1 : 0;
+
+    if (c == selmon->sel && urgent) {
       wmh->flags &= ~XUrgencyHint;
       XSetWMHints(dpy, c->win, wmh);
-    } else
-      c->isurgent = (wmh->flags & XUrgencyHint) ? 1 : 0;
+      urgent = 0;
+    }
+    if (hasatomprop(c, netatom[NetWMState],
+                    netatom[NetWMStateDemandsAttention]))
+      urgent = 1;
+    c->isurgent = urgent;
     if (wmh->flags & InputHint)
       c->neverfocus = !wmh->input;
     else

@@ -28,7 +28,7 @@ err() { printf 'check-status-ids: FAIL: %s\n' "$*"; fail=1; }
 info() { printf 'check-status-ids: %s\n' "$*"; }
 
 DEF=status-ids.def
-clean_def=$(mktemp); trap 'rm -f "$clean_def" ${tmp_h:-} ${tmp_sh:-}' EXIT
+clean_def=$(mktemp); trap 'rm -f "$clean_def" ${tmp_h:-} ${tmp_sh:-}; rm -rf "${tmp_d:-}"' EXIT
 sed 's/#.*//' $DEF >"$clean_def"
 def_names=$(awk 'NF==2 {print $1}' "$clean_def" | tr '\n' ' ')
 def_real=$(awk 'NF==2 && $1 !~ /^Reserved/ {print toupper($1)"="$2}' "$clean_def" | tr '\n' ' ')
@@ -172,7 +172,7 @@ fi
 gen_case() { # gen_case NAME DEF_TEXT WANT(reject|accept)
   name=$1 text=$2 want=$3
   d=$(mktemp) h=$(mktemp) sh=$(mktemp)
-  printf '%s\n' "$text" >"$d"
+  printf '%s' "$text" >"$d"
   if DEF="$d" OUT_H="$h" OUT_SH="$sh" ./tests/gen-status-ids.sh >/dev/null 2>&1; then
     got=accept
   else
@@ -189,6 +189,8 @@ gen_case "id 0" "Zero 0" reject
 gen_case "id 32" "High 32" reject
 gen_case "duplicate ids" "One 1
 Two 1" reject
+gen_case "duplicate leading-zero id" "One 1
+Two 01" reject
 gen_case "duplicate names" "One 1
 One 2" reject
 gen_case "reserved id collision" "One 1
@@ -196,6 +198,20 @@ Reserved1 1" reject
 gen_case "id 1 and 31 are valid" "One 1
 Last 31" accept
 gen_case "reserved only" "Reserved5 5" accept
+
+# 5. install-ids replaces a symlink instead of writing through it
+tmp_d=$(mktemp -d)
+victim="$tmp_d/victim"
+printf 'keep\n' >"$victim"
+ln -s "$victim" "$tmp_d/status-ids.sh"
+if make -s install-ids STATUS_IDS_DIR="$tmp_d" >/dev/null 2>&1 &&
+  [ ! -L "$tmp_d/status-ids.sh" ] &&
+  cmp -s contrib/status-ids.sh "$tmp_d/status-ids.sh" &&
+  [ "$(cat "$victim")" = keep ]; then
+  info "install-ids replaces symlinks safely"
+else
+  err "install-ids followed a symlink or failed to install"
+fi
 
 if [ "$fail" -ne 0 ]; then
   info "edit $DEF, run make, restart the status daemon, then re-run make test"

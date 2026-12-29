@@ -10,7 +10,7 @@ SW=1280
 SH=800
 T_SCREEN=${SW}x${SH}x24
 T_ICON=1
-for cmd in Xvfb xterm xdotool xwininfo python3; do
+for cmd in Xvfb xterm xdotool xprop xwininfo python3; do
   command -v "$cmd" >/dev/null || { echo "SKIP: $cmd not installed"; exit 0; }
 done
 python3 -c 'import Xlib' >/dev/null 2>&1 || { echo "SKIP: python-xlib not installed"; exit 0; }
@@ -54,6 +54,15 @@ PY
 xterm -class mpv -geometry 80x24+100+100 -T moveresize-min >/dev/null 2>&1 & XT=$!
 wid=$(t_wait_win moveresize-min) || { echo "FAIL: client never mapped"; exit 1; }
 sleep 0.5
+hints=$(xprop -id "$wid" WM_NORMAL_HINTS 2>/dev/null || true)
+minw=$(printf '%s\n' "$hints" |
+  sed -n 's/.*minimum size: \([0-9][0-9]*\) by [0-9][0-9]*.*/\1/p' | head -n 1)
+minh=$(printf '%s\n' "$hints" |
+  sed -n 's/.*minimum size: [0-9][0-9]* by \([0-9][0-9]*\).*/\1/p' | head -n 1)
+if [ -z "$minw" ] || [ -z "$minh" ]; then
+  echo "FAIL: could not read WM_NORMAL_HINTS minimum size"
+  exit 1
+fi
 fail=0
 for dir in 7 1 0 2 6; do
   sendtiny "$wid"
@@ -83,6 +92,20 @@ for dir in 7 1 0 2 6; do
   e1=$((ax + aw)); s1=$((ay + ah))
   de=$((e1 - e0)); ds=$((s1 - s0))
   echo "dir $dir: after ${aw}x${ah} east-delta=$de south-delta=$ds"
+  min_ok=1
+  [ "$aw" -ge "$minw" ] && [ "$ah" -ge "$minh" ] || min_ok=0
+  case $dir in
+    7|0|6) [ "$aw" -ge $((bw - 2)) ] || min_ok=0 ;;
+  esac
+  case $dir in
+    1|0|2) [ "$ah" -ge $((bh - 2)) ] || min_ok=0 ;;
+  esac
+  if [ "$min_ok" = 1 ]; then
+    echo "PASS: dir $dir min-size clamp held (${aw}x${ah} >= ${minw}x${minh})"
+  else
+    echo "FAIL: dir $dir shrank past minimum (${aw}x${ah} after ${bw}x${bh}, min ${minw}x${minh})"
+    fail=1
+  fi
   ok=1
   case $dir in
     7) [ "$de" -ge -5 ] && [ "$de" -le 5 ] || ok=0 ;;

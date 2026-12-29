@@ -15,6 +15,11 @@ done
 python3 -c 'import Xlib' >/dev/null 2>&1 || { echo "SKIP: python-xlib not installed"; exit 0; }
 . "$ROOT/tests/lib.sh"
 t_init close-window "$DISPLAY_NUM"
+cat > "$HOME/.dwm/dwm-windowhook.sh" <<'EOF'
+#!/bin/sh
+printf '%s|%s|%s|%s|%s|%s\n' "$ACTION" "$WID" "$CLASS" "$TITLE" "$TAGS" "$MON" >> "$HOME/windowhook.log"
+EOF
+chmod +x "$HOME/.dwm/dwm-windowhook.sh"
 t_start_dwm
 if xprop -root _NET_SUPPORTED 2>/dev/null | grep -q _NET_CLOSE_WINDOW; then
   echo "PASS: _NET_SUPPORTED advertises _NET_CLOSE_WINDOW"
@@ -26,6 +31,17 @@ xterm -class mpv -geometry 80x24+600+100 -T close-survivor >/dev/null 2>&1 & XT2
 wid1=$(t_wait_win close-victim) || { echo "FAIL: victim never mapped"; exit 1; }
 wid2=$(t_wait_win close-survivor) || { echo "FAIL: survivor never mapped"; exit 1; }
 sleep 0.5
+hook_re="^open\\|$((wid1))\\|mpv\\|close-victim\\|[0-9]+\\|[0-9-]+$"
+i=0
+while [ "$i" -lt 30 ]; do
+  grep -qE "$hook_re" "$HOME/windowhook.log" 2>/dev/null && break
+  sleep 0.1; i=$((i+1))
+done
+if grep -qE "$hook_re" "$HOME/windowhook.log" 2>/dev/null; then
+  echo "PASS: windowhook open event logged"
+else
+  echo "FAIL: windowhook open event missing"; exit 1
+fi
 python3 - <<PY
 from Xlib import X, display
 from Xlib.protocol import event
@@ -47,6 +63,17 @@ if xdotool search --name "^close-victim$" >/dev/null 2>&1; then
   echo "FAIL: victim still alive after _NET_CLOSE_WINDOW"; exit 1
 else
   echo "PASS: _NET_CLOSE_WINDOW closed the target"
+fi
+close_re="^close\\|$((wid1))\\|mpv\\|close-victim\\|[0-9]+\\|[0-9-]+$"
+i=0
+while [ "$i" -lt 30 ]; do
+  grep -qE "$close_re" "$HOME/windowhook.log" 2>/dev/null && break
+  sleep 0.1; i=$((i+1))
+done
+if grep -qE "$close_re" "$HOME/windowhook.log" 2>/dev/null; then
+  echo "PASS: windowhook close event logged"
+else
+  echo "FAIL: windowhook close event missing"; exit 1
 fi
 if xdotool search --name "^close-survivor$" >/dev/null 2>&1; then
   echo "PASS: sibling client survived"

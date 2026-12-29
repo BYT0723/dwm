@@ -62,6 +62,7 @@ xterm -class mpv -geometry 80x24+100+100 -T moveresize-dirs >/dev/null 2>&1 & XT
 wid=$(t_wait_win moveresize-dirs) || { echo "FAIL: client never mapped"; exit 1; }
 sleep 0.5
 fail=0
+near() { [ "$1" -ge -5 ] && [ "$1" -le 5 ]; }
 for dir in 0 1 2 3 4 5 6 7; do
   sendreset "$wid"
   sleep 0.8
@@ -104,6 +105,25 @@ for dir in 0 1 2 3 4 5 6 7; do
     echo "PASS: dir $dir resized as expected"
   else
     echo "FAIL: dir $dir geometry unexpected"; fail=1
+  fi
+  rx=$((ax + aw - bx - bw))
+  ry=$((ay + ah - by - bh))
+  fixed_ok=1
+  case $dir in
+    0) near "$rx" && near "$ry" || fixed_ok=0 ;;
+    1) near "$dx" && near "$dw" && near "$ry" || fixed_ok=0 ;;
+    2) near "$dx" && near "$ry" || fixed_ok=0 ;;
+    3) near "$dx" && near "$dy" && near "$dh" || fixed_ok=0 ;;
+    4) near "$dx" && near "$dy" || fixed_ok=0 ;;
+    5) near "$dx" && near "$dy" && near "$dw" || fixed_ok=0 ;;
+    6) near "$dy" && near "$rx" || fixed_ok=0 ;;
+    7) near "$dy" && near "$dh" && near "$rx" || fixed_ok=0 ;;
+  esac
+  if [ "$fixed_ok" = 1 ]; then
+    echo "PASS: dir $dir fixed edges held"
+  else
+    echo "FAIL: dir $dir fixed edge moved (rx=$rx ry=$ry dx=$dx dy=$dy dw=$dw dh=$dh)"
+    fail=1
   fi
 done
 if [ "$fail" = 0 ]; then

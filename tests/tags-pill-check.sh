@@ -103,8 +103,14 @@ if ! grep -q '^#define TAG_PILL_COMPACT 0$' "$TMP_FULL/src/config.h"; then
   echo "FAIL: could not enable Full tag pill layout in the test build" >&2
   exit 1
 fi
-if ! make -C "$TMP_FULL/src" clean dwm >/dev/null; then
+if ! make -C "$TMP_FULL/src" clean dwm >"$TMP_FULL/build.log" 2>&1; then
   echo "FAIL: Full tag pill test build failed" >&2
+  cat "$TMP_FULL/build.log" >&2
+  exit 1
+fi
+if grep -q 'warning:' "$TMP_FULL/build.log"; then
+  echo "FAIL: Full tag pill build emitted warnings" >&2
+  cat "$TMP_FULL/build.log" >&2
   exit 1
 fi
 

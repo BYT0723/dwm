@@ -19,9 +19,9 @@ sed 's/#.*//' "$DEF" >"$clean"
 # Validate before emitting: the wire id is a control byte (1..31), 0 would
 # NUL-terminate WM_NAME and 32+ is not an id at all; a duplicate id or name
 # would silently merge blocks or break the generated C enum.
-while read -r name num rest; do
+while read -r name num rest || [ -n "${name:-}" ]; do
   case "$name" in '') continue ;; esac
-  case "$num" in ''|*[!0-9]*)
+  case "$num" in ''|*[!0-9]*|0*)
     echo "gen-status-ids: bad number: $name $num" >&2; exit 1 ;;
   esac
   if [ "$num" -lt 1 ] || [ "$num" -gt 31 ]; then
@@ -39,7 +39,7 @@ done <"$clean"
 
 {
   printf '%s\n' '/* GENERATED from status-ids.def -- do not hand-edit. */'
-  while read -r name num rest; do
+  while read -r name num rest || [ -n "${name:-}" ]; do
     case "$name" in '') continue ;; esac
     case "$name" in [0-9]*|*[!A-Za-z0-9_]*) echo "gen-status-ids: bad name: $name" >&2; exit 1 ;; esac
     case "$num" in ''|*[!0-9]*) echo "gen-status-ids: bad number: $name $num" >&2; exit 1 ;; esac
@@ -50,7 +50,7 @@ done <"$clean"
 {
   printf '%s\n' '# GENERATED from status-ids.def -- do not hand-edit.'
   printf '%s\n' '# Sourced by ~/.dwm/dwm-status.sh and dwm-statuscmd.sh. Requires bash for $'\''\xNN'\''.'
-  while read -r name num rest; do
+  while read -r name num rest || [ -n "${name:-}" ]; do
     case "$name" in ''|Reserved*) continue ;; esac
     upper=$(printf '%s' "$name" | tr 'a-z' 'A-Z')
     hex=$(printf '%02x' "$num")
