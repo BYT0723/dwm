@@ -17,6 +17,10 @@ BIN=$ROOT/dwm
 SW=1280
 SH=800
 T_SCREEN=${SW}x${SH}x24
+for cmd in Xvfb python3; do
+  command -v "$cmd" >/dev/null || { echo "SKIP: $cmd not installed"; exit 0; }
+done
+python3 -c 'import Xlib' >/dev/null 2>&1 || { echo "SKIP: python-xlib not installed"; exit 0; }
 . "$ROOT/tests/lib.sh"
 t_init configure-request "$DISPLAY_NUM"
 t_start_dwm

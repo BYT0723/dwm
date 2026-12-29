@@ -19,6 +19,9 @@ SW=1280
 SH=800
 T_SCREEN=${SW}x${SH}x24
 T_ICON=1
+for cmd in Xvfb xterm xwininfo; do
+  command -v "$cmd" >/dev/null || { echo "SKIP: $cmd not installed"; exit 0; }
+done
 . "$ROOT/tests/lib.sh"
 t_init floating-center "$DISPLAY_NUM"
 t_start_dwm

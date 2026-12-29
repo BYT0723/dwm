@@ -62,8 +62,13 @@ t_start_xvfb() {
     fi
   fi
 
+  t_screen=${T_SCREEN:-1280x800x24}
+  t_crtcs=
+  if Xvfb -help 2>&1 | grep -q -- '-crtcs'; then
+    t_crtcs="-crtcs 1@${t_screen%x*}"
+  fi
   # shellcheck disable=SC2086
-  Xvfb "$DISPLAY" ${T_XVFB_ARGS:-} -screen 0 "${T_SCREEN:-1280x800x24}" \
+  Xvfb "$DISPLAY" ${T_XVFB_ARGS:-} $t_crtcs -screen 0 "$t_screen" \
     >"$WORK/xvfb.log" 2>&1 &
   XPID=$!
 

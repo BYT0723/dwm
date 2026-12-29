@@ -15,6 +15,9 @@ DISPLAY_NUM=${1:-:95}
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 BIN=$ROOT/dwm
 T_SCREEN=1280x800x24
+for cmd in Xvfb xterm xdotool xprop xwininfo; do
+  command -v "$cmd" >/dev/null || { echo "SKIP: $cmd not installed"; exit 0; }
+done
 . "$ROOT/tests/lib.sh"
 t_init title-toggle "$DISPLAY_NUM"
 t_start_dwm

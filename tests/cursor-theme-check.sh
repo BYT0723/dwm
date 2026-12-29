@@ -6,6 +6,9 @@ set -eu
 DISPLAY_NUM=${1:-:92}
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 T_SCREEN=1280x800x24
+for cmd in Xvfb cc; do
+  command -v "$cmd" >/dev/null || { echo "SKIP: $cmd not installed"; exit 0; }
+done
 . "$ROOT/tests/lib.sh"
 t_init cursor-theme "$DISPLAY_NUM"
 t_start_xvfb

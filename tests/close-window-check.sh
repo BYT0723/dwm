@@ -9,6 +9,10 @@ SW=1280
 SH=800
 T_SCREEN=${SW}x${SH}x24
 T_ICON=1
+for cmd in Xvfb xterm xdotool xprop xwininfo python3; do
+  command -v "$cmd" >/dev/null || { echo "SKIP: $cmd not installed"; exit 0; }
+done
+python3 -c 'import Xlib' >/dev/null 2>&1 || { echo "SKIP: python-xlib not installed"; exit 0; }
 . "$ROOT/tests/lib.sh"
 t_init close-window "$DISPLAY_NUM"
 t_start_dwm
