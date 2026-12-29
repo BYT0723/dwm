@@ -69,6 +69,7 @@ smoke: dwm
 	./tests/dwm-smoke.sh
 	./tests/icon-fallback-check.sh
 	./tests/tab-icon-stroke-check.sh
+	./tests/tab-halo-anim-check.sh
 	./tests/tab-active-title-check.sh
 	./tests/check-status-graphics-pill.sh
 	./tests/systray-monitor-check.sh

@@ -863,15 +863,28 @@ static unsigned long stroke_blend(unsigned long fg, unsigned long bg,
   return (r << 16) | (g << 8) | b;
 }
 
+/* Fade an opaque colour toward bg: alpha is 0..255 opacity. */
+static unsigned long stroke_fade(unsigned long p, unsigned long bg,
+                                 unsigned int alpha) {
+  unsigned int a = alpha > 255 ? 255 : alpha;
+  unsigned int r, g, b;
+
+  r = (((p >> 16) & 0xff) * a + ((bg >> 16) & 0xff) * (255 - a) + 127) / 255;
+  g = (((p >> 8) & 0xff) * a + ((bg >> 8) & 0xff) * (255 - a) + 127) / 255;
+  b = ((p & 0xff) * a + (bg & 0xff) * (255 - a) + 127) / 255;
+  return (r << 16) | (g << 8) | b;
+}
+
 /* Solid source for icon strokes: one cached picture, refilled on colour change.
  * A solid fill repeats over any rectangle, so the source coordinates are
- * unused. mix pulls the foreground toward the background; the blended pixel
- * is the cache key, so a scheme or mix change rebuilds it. */
+ * unused. mix pulls the foreground toward the background; alpha fades the
+ * result back toward the background for the tab focus animation. The blended
+ * pixel is the cache key, so a scheme, mix or alpha change rebuilds it. */
 static Picture stroke_source(Drw *drw, unsigned long fg, unsigned long bg,
-                             unsigned int mix) {
+                             unsigned int mix, unsigned int alpha) {
   static Picture pic;
   static unsigned long cached;
-  unsigned long p = stroke_blend(fg, bg, mix);
+  unsigned long p = stroke_fade(stroke_blend(fg, bg, mix), bg, alpha);
 
   p = (p & 0x00ffffffU) | 0xff000000U; /* outlines never fade with the scheme */
   if (!pic || cached != p) {
@@ -888,16 +901,17 @@ static Picture stroke_source(Drw *drw, unsigned long fg, unsigned long bg,
  * foreground: stamp the fill through the picture's own alpha at every offset of
  * the r-square, then the caller draws the picture on top. The mask keeps the
  * picture's transform and filter, so the halo lines up with drw_pic() pixel for
- * pixel. */
+ * pixel. alpha scales the halo from invisible (0) to opaque (255). */
 void drw_icon_stroke(Drw *drw, int x, int y, unsigned int w, unsigned int h,
-                     Picture mask, int r, unsigned int mix) {
+                     Picture mask, int r, unsigned int mix,
+                     unsigned int alpha) {
   Picture src;
   int dx, dy;
 
-  if (!drw || !drw->scheme || !mask || r <= 0)
+  if (!drw || !drw->scheme || !mask || r <= 0 || alpha == 0)
     return;
   src = stroke_source(drw, drw->scheme[ColFg].pixel,
-                      drw->scheme[ColBg].pixel, mix);
+                      drw->scheme[ColBg].pixel, mix, alpha);
   for (dy = -r; dy <= r; dy++)
     for (dx = -r; dx <= r; dx++)
       if (dx || dy)

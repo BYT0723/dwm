@@ -2365,7 +2365,9 @@ static int drawzone(Monitor *m, const BarItem *items, size_t nitems, int x,
 }
 
 static void tabanim_update(Monitor *m, uint64_t now) {
-  if (tab_mode != TabModeIconTitleActive || !pill_anim_ms) {
+  if (!pill_anim_ms ||
+      (tab_mode != TabModeIconTitleActive &&
+       !(tab_mode == TabModeIcons && tab_mark == TabMarkStroke))) {
     m->tabanim_from = NULL;
     anim_stop(&m->tabanim);
     m->tabanim_seen = m->sel;
@@ -3717,6 +3719,18 @@ static int tabselmix(Monitor *m, Client *c) {
   return anim_mix(from, to, m->tabanim.pct);
 }
 
+/* 0..ANIM_SCALE halo strength for client c in TabModeIcons */
+static int tabhalo(Monitor *m, Client *c) {
+  int from, to;
+
+  to = m->sel == c ? ANIM_SCALE : 0;
+  if (tab_mode != TabModeIcons || tab_mark != TabMarkStroke ||
+      !m->tabanim_from || m->tabanim.pct >= ANIM_SCALE)
+    return to;
+  from = m->tabanim_from == c ? ANIM_SCALE : 0;
+  return anim_mix(from, to, m->tabanim.pct);
+}
+
 static void clrmix(Clr *dst, const Clr *a, const Clr *b, int pct) {
   dst->pixel = anim_mixbyte(a->pixel >> 24, b->pixel >> 24, pct) << 24 |
                anim_mixbyte(a->pixel >> 16, b->pixel >> 16, pct) << 16 |
@@ -3859,6 +3873,7 @@ static void tabdraw(Monitor *m, int x0, const TabCell *cells, int ncells,
     int cx = x0 + cells[i].x;
     int rmax = tabmarkr();
     int gap = rmax > 0 ? 1 : 0;
+    int halo = tab_mark == TabMarkStroke ? tabhalo(m, c) : 0;
     int total, top, sw;
 
     tabicon_get(c, scm, &ic, &iw, &ih);
@@ -3879,9 +3894,10 @@ static void tabdraw(Monitor *m, int x0, const TabCell *cells, int ncells,
     if (ic) {
       int ix = cx + ((int)cells[i].w - (int)iw) / 2;
 
-      if (scm == SchemeSel && tab_mark == TabMarkStroke)
+      if (halo > 0)
         drw_icon_stroke(drw, ix, top, iw, ih, ic, (int)tab_icon_stroke,
-                        tab_icon_stroke_mix);
+                        tab_icon_stroke_mix,
+                        (unsigned int)(halo * 0xff / ANIM_SCALE));
       drw_pic(drw, ix, top, iw, ih, ic);
     }
     drw_unclip(drw);

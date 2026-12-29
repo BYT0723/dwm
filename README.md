@@ -22,7 +22,8 @@ three-zone bar, tab pills, per-client titlebars, vanitygaps layouts, and a
   (one titled pill per client) and `TabModeIconTitleActive` (one pill per client;
   the focused pill shows icon + title at fixed `tab_width`, the rest stay
   icon-only; focus changes ease over `pill_anim_ms`, 0 = instant), cycled at
-  runtime with `Mod+Shift+b`. Sizing via `TabFit / TabFill / TabFixed` applies
+  runtime with `Mod+Shift+b`. In `TabModeIcons` the focused icon's halo also
+  eases out/in on focus changes. Sizing via `TabFit / TabFill / TabFixed` applies
   to `TabModeIconTitle`.
 - **Titlebar**: optional per-client titlebar with icon, alignment and button labels.
 - **Client icons**: the `Icon=` of the `.desktop` entry matching the client's
